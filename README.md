@@ -8,6 +8,10 @@
 
 ## 用起来是什么样
 
+[![Focus Desk 学习桌面与讲义预览，点击观看宣传片](https://ai-lcs.xyz/assets/focus-desk-poster.webp)](https://ai-lcs.xyz/assets/focus-desk-demo.mp4)
+
+[▶ 观看 36 秒演示](https://ai-lcs.xyz/assets/focus-desk-demo.mp4) · 从讲义切到 ChatGPT，用 Word 写小结，再开始一段硬性专注。
+
 打开后，你会看到学习文件、网页标签和计时器。开始专注后，Windows 任务栏会隐藏，常用的切换快捷键也会受到限制。想退出时，需要输入自己设定的退出短语。
 
 看网课、读资料时，内置网页和文件页通常就够了。如果你是理工科学生，编程时还要用 Codex、VS Code 时，首次设置时把它们选进来，左侧就会出现软件栏。点击软件切过去，点击“返回 Focus Desk”回到首页。
