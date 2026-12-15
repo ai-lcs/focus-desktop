@@ -33,7 +33,9 @@ internal sealed class SystemControls : IDisposable
     private readonly Border _panel;
     private readonly Grid _grid;
     private readonly Border _inlineHost = new() { Visibility = Visibility.Collapsed };
-    private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _volumePoll = new() { Interval = TimeSpan.FromSeconds(10) };
+    private readonly DispatcherTimer _brightnessPoll = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int _brightnessSession;
     private readonly DispatcherTimer _writeDelay = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private bool _syncing;
     private bool _volumeDragging;
@@ -68,7 +70,6 @@ internal sealed class SystemControls : IDisposable
 
     internal SystemControls()
     {
-        VolumeHelper.Init();
         _speaker = IconButton("\uE767", "展开或收起音量");
         var sun = IconButton("\uE706", "展开或收起亮度");
         Launchers.Children.Add(_speaker);
@@ -136,7 +137,6 @@ internal sealed class SystemControls : IDisposable
                 _popup.IsOpen = true;
             }
             grid.Focus();
-            if (!audio) _ = ReadBrightnessAsync();
         }
         _speaker.Click += (_, _) => Toggle(true, _speaker);
         sun.Click += (_, _) => Toggle(false, sun);
@@ -158,11 +158,28 @@ internal sealed class SystemControls : IDisposable
             if (!_writeDelay.IsEnabled) _writeDelay.Start();
         };
         _writeDelay.Tick += async (_, _) => { _writeDelay.Stop(); await WriteBrightnessAsync(); };
-        _poll.Tick += async (_, _) => { if (!_volumeDragging) SyncVolume(); await ReadBrightnessAsync(); };
-        SyncVolume();
+        // The launcher shows all-output mute even when the audio panel is closed.
+        _volumePoll.Tick += (_, _) => { if (!_volumeDragging) SyncVolume(); };
+        Host.IsVisibleChanged += (_, _) =>
+        {
+            _volumePoll.IsEnabled = !_disposed && Host.IsVisible;
+            if (_volumePoll.IsEnabled) SyncVolume();
+        };
+        _audio.IsVisibleChanged += (_, _) =>
+        {
+            _volumePoll.Interval = TimeSpan.FromSeconds(_audio.IsVisible ? 1 : 10);
+            if (!_disposed && _audio.IsVisible) SyncVolume();
+        };
+
         _light.IsEnabled = false;
-        _poll.Start();
-        _ = ReadBrightnessAsync();
+        _brightnessPoll.Tick += async (_, _) => await ReadBrightnessAsync();
+        _lighting.IsVisibleChanged += (_, _) =>
+        {
+            // Both popup dismissal and inline panel switches invalidate an in-flight read.
+            _brightnessSession++;
+            _brightnessPoll.IsEnabled = !_disposed && _lighting.IsVisible;
+            if (_brightnessPoll.IsEnabled) _ = ReadBrightnessAsync();
+        };
     }
 
     private void SyncVolume()
@@ -185,14 +202,19 @@ internal sealed class SystemControls : IDisposable
 
     private async Task ReadBrightnessAsync()
     {
-        if (_disposed || _reading || _writing || _lightDragging || _pendingBrightness != null) return;
+        if (!_brightnessPoll.IsEnabled || _reading || _writing || _lightDragging || _pendingBrightness != null) return;
+        var session = _brightnessSession;
         _reading = true;
         try
         {
             var state = await _brightness.ReadAsync();
-            if (!_disposed && !_lightDragging && _pendingBrightness == null && !_writing) ApplyBrightness(state);
+            if (!_disposed && session == _brightnessSession && !_lightDragging && _pendingBrightness == null && !_writing) ApplyBrightness(state);
         }
-        finally { _reading = false; }
+        finally
+        {
+            _reading = false;
+            if (session != _brightnessSession && _brightnessPoll.IsEnabled) _ = ReadBrightnessAsync();
+        }
     }
 
     private async Task WriteBrightnessAsync()
@@ -237,7 +259,8 @@ internal sealed class SystemControls : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _poll.Stop();
+        _volumePoll.Stop();
+        _brightnessPoll.Stop();
         _writeDelay.Stop();
         Close();
     }

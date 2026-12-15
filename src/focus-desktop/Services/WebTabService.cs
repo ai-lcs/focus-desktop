@@ -1,33 +1,48 @@
 using System.IO;
 using Microsoft.Web.WebView2.Core;
 
+using WebView = Microsoft.Web.WebView2.WinForms.WebView2;
+using Failure = Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind;
+
 namespace focus_desktop.Services;
 
 /// <summary>
 /// WebView2 Tab 管理：
 /// - 单 Environment + 固定 UserDataFolder（exe 旁 focus-desktop-data/WebViewProfile）
 ///   → 所有 Tab 共享登录态，重启保持（spec §9）
-/// - 每个 Tab 一个 WebView2 控件，激活时 Show 其余 Hide
+/// - 每个 Tab 一个 WebView2 控件，按需创建，激活时置顶
 /// - NavigationStarting 顶层白名单；NewWindowRequested 转内部 Tab；DownloadStarting 取消
 /// - 懒加载：RegisterTab 只登记元数据，EnsureTabAsync 首次激活才建控件
-/// - ProcessFailed 自愈：渲染进程崩溃 → 自动重建该 Tab；浏览器进程崩溃 → 全量重建
+/// - ProcessFailed 自愈：渲染进程崩溃 → 自动重建该 Tab；浏览器进程崩溃 → 重建环境，后台页按需恢复
 /// </summary>
 public sealed class WebTabService : IDisposable
 {
     private CoreWebView2Environment? _env;
+    private Task? _environmentCreation;
     private readonly List<TabInfo> _tabs = new();
     private readonly string _profileDir;
 
     /// <summary>Tab 元数据（懒加载：View 可能为 null 直到 EnsureTabAsync）。</summary>
-    public sealed record TabInfo(string Id, string Title, string InitialUrl,
-        Microsoft.Web.WebView2.WinForms.WebView2? View);
+    public sealed class TabInfo(string id, string title, string initialUrl)
+    {
+        public string Id { get; } = id;
+        public string Title { get; } = title;
+        public string InitialUrl { get; } = initialUrl;
+        public WebView? View { get; internal set; }
+        internal WebView? PendingView;
+        internal TaskCompletionSource<TabInfo>? Creation;
+    }
+
+    private TabInfo? _active;
+    private bool _disposed;
 
     /// <summary>懒加载注册（不建控件）；返回可立即显示的 Tab。</summary>
     public TabInfo RegisterTab(string id, string title, string initialUrl)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (_tabs.Any(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"tab {id} 已存在");
-        var info = new TabInfo(id, title, initialUrl, null);
+        var info = new TabInfo(id, title, initialUrl);
         _tabs.Add(info);
         return info;
     }
@@ -45,12 +60,21 @@ public sealed class WebTabService : IDisposable
         && Path.GetExtension(uri.LocalPath).ToLowerInvariant() is ".txt" or ".md";
 
     /// <summary>WebView2 Runtime 缺失时抛带安装指引的异常（UI 层转友好卡片）。</summary>
-    public async Task EnsureEnvironmentAsync()
+    public Task EnsureEnvironmentAsync()
     {
-        if (_env != null) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_env != null) return Task.CompletedTask;
+        if (_environmentCreation is { IsCompleted: false }) return _environmentCreation;
+        return _environmentCreation = CreateEnvironmentAsync();
+    }
+
+    private async Task CreateEnvironmentAsync()
+    {
         try
         {
-            _env = await CoreWebView2Environment.CreateAsync(null, _profileDir, null);
+            var env = await CoreWebView2Environment.CreateAsync(null, _profileDir, null);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _env = env;
         }
         catch (WebView2RuntimeNotFoundException ex)
         {
@@ -59,29 +83,29 @@ public sealed class WebTabService : IDisposable
         }
     }
 
-    /// <summary>首次激活/后台预热时调用：真正创建 WebView2 控件。
-    /// 预热与手点并发时用 _creating 去重，防止同一 Tab 创建两个控件。</summary>
-    private readonly HashSet<string> _creating = new();
-
-    public async Task<TabInfo> EnsureTabAsync(string id, System.Windows.Forms.Control host)
+    // UI 线程上按注册实例共享任务。同 ID 重开会得到独立实例，旧回调不能写回新标签。
+    public Task<TabInfo> EnsureTabAsync(string id, System.Windows.Forms.Control host)
     {
-        var idx = _tabs.FindIndex(t => t.Id == id);
-        if (idx < 0) throw new KeyNotFoundException($"tab {id} 未注册");
-        var info = _tabs[idx];
-        if (info.View != null) return info; // 已建
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var info = _tabs.FirstOrDefault(t => t.Id == id)
+            ?? throw new KeyNotFoundException($"tab {id} 未注册");
+        if (info.View != null) return Task.FromResult(info);
+        if (info.Creation != null) return info.Creation.Task;
 
-        if (_creating.Contains(id))
-        {
-            // 另一个创建正在进行（预热中用户点了）：等它完成
-            while (_creating.Contains(id)) await Task.Delay(100);
-            return _tabs.FirstOrDefault(t => t.Id == id)
-                ?? throw new InvalidOperationException($"tab {id} 已关闭");
-        }
-        _creating.Add(id);
+        var creation = new TaskCompletionSource<TabInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+        info.Creation = creation;
+        _ = CreateAsync(info, host, creation);
+        return creation.Task;
+    }
+
+    private async Task CreateAsync(TabInfo info, System.Windows.Forms.Control host, TaskCompletionSource<TabInfo> creation)
+    {
+        WebView? view = null;
         try
         {
-            if (_env == null) throw new InvalidOperationException("先调 EnsureEnvironmentAsync");
-            var view = new Microsoft.Web.WebView2.WinForms.WebView2
+            await EnsureEnvironmentAsync();
+            if (info.Creation != creation) return;
+            view = new WebView
             {
                 Dock = DockStyle.Fill,
                 // 加载期间底色=主题深灰（默认白会在暗色站点上闪白屏——录屏确认的白屏就是它）
@@ -90,19 +114,17 @@ public sealed class WebTabService : IDisposable
                 // BackColor（默认 SystemColors.Control=#F0F0F0）——2026-08-31 视频里
                 // PDF 首开 0.75s 纯白闪即此来源（创建期控件尚未初始化时的裸底色）
                 BackColor = System.Drawing.Color.FromArgb(0x23, 0x26, 0x2C),
-                // v0.5.2：预热/懒加载全程以「隐藏」形态创建（先于 host.Controls.Add 生效）。
-                // 修复 2026-08-31 19:28 视频回归：预热把 WebHost 设 Visible + 控件默认可见
-                // → B站白底加载页盖在首页上空 + airspace 闪烁 1 秒（用户看到"启动 1 秒大卡顿"）。
-                // 隐藏创建同时绕开旧坏死陷阱——其触发条件是「折叠宿主内创建 visible=true 子控件」，
-                // 隐藏子控件不在其列（Tauri/wry 同款形态）。首开激活由 Activate 显式 Resume+显示。
+                // 入宿主前保持隐藏，只有 Activate 能显示控件。
                 Visible = false,
             };
+            info.PendingView = view;
             host.Controls.Add(view);
             if (IsLocalText(info.InitialUrl)) view.DefaultBackgroundColor = System.Drawing.Color.White;
             await view.EnsureCoreWebView2Async(_env);
+            if (info.PendingView != view) return;
             view.CoreWebView2.NavigationCompleted += async (_, e) =>
             {
-                if (!e.IsSuccess || !IsLocalText(view.CoreWebView2.Source)) return;
+                if (info.View != view || !e.IsSuccess || !IsLocalText(view.CoreWebView2.Source)) return;
                 try
                 {
                     // Local text inherits browser theme and has no page background of its own.
@@ -118,15 +140,6 @@ public sealed class WebTabService : IDisposable
                 catch (Exception ex) { CrashReporter.Write(ex, "text-preview-style"); }
             };
 
-            // 创建期间允许用户关闭 Tab；不要把已关闭的控件重新写回列表。
-            idx = _tabs.FindIndex(t => t.Id == id);
-            if (idx < 0)
-            {
-                view.Dispose();
-                throw new InvalidOperationException($"tab {id} 已关闭");
-            }
-            info = _tabs[idx];
-
             var cfg = AppSettings.LoadOrDefault();
             // 站点 preset 的域名真相在 SiteCatalog。这里不能只信 config 中旧的
             // whitelist，否则升级后新增/迁移的域名（如 notebook.google.com）
@@ -136,93 +149,108 @@ public sealed class WebTabService : IDisposable
             cfg.LoginDomains = effectiveLoginDomains;
             WirePolicy(view, cfg);
             WireTextPreview(view, cfg);
-            WireTitleSync(id, info.Title, view);
-            WireProcessFailed(view);
+            WireTitleSync(info, view);
+            view.CoreWebView2.ProcessFailed += async (_, e) =>
+            {
+                try { await HandleFailureAsync(info, view, host, e.ProcessFailedKind); }
+                catch (Exception ex) { CrashReporter.Write(ex, "tab-process-failed"); }
+            };
 
             if (!string.IsNullOrEmpty(info.InitialUrl))
                 view.CoreWebView2.Navigate(info.InitialUrl);
-            info = info with { View = view };
-            _tabs[idx] = info;
-            return info;
+            if (info.PendingView != view) return;
+            info.View = view;
+            creation.TrySetResult(info);
+        }
+        catch (Exception ex)
+        {
+            if (info.PendingView == view) creation.TrySetException(ex);
         }
         finally
         {
-            _creating.Remove(id);
-        }
-    }
-
-    /// <summary>预热：全程隐藏创建（控件 Visible=false 先于入宿主、宿主保持 Collapsed）。
-    /// v0.5.1 曾把 WebHost 临时设 Visible 以规避「折叠宿主内创建坏死」——但 WebHost 在
-    /// 主 Grid 中位于 HomeView 之后 = WPF z 序最顶，展开瞬间 B站白底加载页盖住首页并产生
-    /// airspace 闪烁约 1 秒（2026-08-31 19:28 视频回归，"启动一两秒后大卡顿"）。
-    /// v0.5.2 定论：坏死陷阱的触发条件是「折叠宿主内创建 visible=true 子控件」，与宿主
-    /// 折叠无关的是控件自身的可见性——控件以隐藏形态创建即安全（Tauri/wry 同款），
-    /// 因此宿主可保持 Collapsed，预热完全不可见。首开激活由 Activate 显式 Resume+显示。</summary>
-    public async Task WarmupAllAsync(System.Windows.Forms.Control host, string? preferredId = null)
-    {
-        var pending = _tabs.ToList();
-        if (!string.IsNullOrEmpty(preferredId))
-            pending = pending.OrderByDescending(t => t.Id == preferredId).ToList();
-
-        foreach (var t in pending)
-        {
-            if (t.View != null) continue;
-            try
+            if (info.PendingView == view)
             {
-                // v0.5.2 关键修复：EnsureTabAsync 返回更新后的 TabInfo（_tabs 里的记录已换新），
-                // foreach 变量 t 仍是旧的（View=null）——v0.5.1 用 t.View!.Visible 抛 NRE 被吞，
-                // 导致「创建后隐藏+错峰」从未执行：4 个站以可见状态盖在首页上空狂闪 ~1.3 秒
-                // （2026-08-31 19:28 视频的启动大卡顿）。
-                // v0.5.2 同时移除 ExecuteScript 探活：其防御对象（折叠宿主内可见创建的坏死视图）
-                // 已被「隐藏创建」从根上消灭；实测它对 chatgpt/gemini 等重站 1.5s 未提交导航的
-                // 场景误报 blank → 销毁已就绪页面回退懒加载（首开又变慢），还写吓人的 crash 日志。
-                var created = await EnsureTabAsync(t.Id, host);
-                // 幂等保险（EnsureTabAsync 已以 Visible=false 隐藏创建）
-                created.View!.Visible = false;
-                await Task.Delay(1500); // 错峰 + 让页面完成关键渲染
+                info.PendingView = null;
+                info.Creation = null;
+                if (info.View == null) Release(view);
             }
-            catch { /* 单个失败不影响其余（懒加载兜底仍可用） */ }
         }
     }
 
+    private static void Release(WebView? view)
+    {
+        try { view?.Dispose(); }
+        catch (Exception ex) { CrashReporter.Write(ex, "tab-dispose"); }
+    }
 
     public bool CloseTab(string id)
     {
-        if (_creating.Contains(id)) return false;
-        var idx = _tabs.FindIndex(t => t.Id == id);
-        if (idx < 0) return false;
-        var info = _tabs[idx];
-        _tabs.RemoveAt(idx);
-        try { info.View?.Dispose(); } catch { }
+        var info = _tabs.FirstOrDefault(t => t.Id == id);
+        if (info == null) return false;
+        _tabs.Remove(info);
+        if (_active == info) _active = null;
+        info.Creation?.TrySetCanceled();
+        info.Creation = null;
+        ResetView(info);
         return true;
     }
 
-    /// <summary>崩溃自愈：按原 URL 重建 Tab（保留在 Tab 条的位置与标题）。</summary>
+    private static void ResetView(TabInfo info)
+    {
+        var view = info.View ?? info.PendingView;
+        info.View = info.PendingView = null;
+        Release(view);
+    }
+
     public async Task<bool> RecreateTabAsync(string id, System.Windows.Forms.Control host)
     {
-        var idx = _tabs.FindIndex(t => t.Id == id);
-        if (idx < 0) return false;
-        var info = _tabs[idx];
-        try { info.View?.Dispose(); } catch { }
-        _tabs[idx] = info with { View = null };
-        // 清掉 disposed 控件，重建
+        var info = _tabs.FirstOrDefault(t => t.Id == id);
+        if (info == null) return false;
+        if (info.View != null) ResetView(info);
         await EnsureTabAsync(id, host);
+        if (_active == info) Activate(id);
         return true;
     }
 
-    private void WireProcessFailed(Microsoft.Web.WebView2.WinForms.WebView2 view)
+    private async Task HandleFailureAsync(TabInfo info, WebView view, System.Windows.Forms.Control host, Failure kind)
     {
-        view.CoreWebView2.ProcessFailed += (_, e) =>
+        // 先退出 WebView2 回调再释放控件或弹窗。旧控件的重复通知会在这里被过滤。
+        await Task.Yield();
+        if (info.View != view) return;
+        ProcessFailed?.Invoke(kind);
+        if (kind == Failure.RenderProcessUnresponsive)
         {
-            // 进程崩溃 → 通知 UI 层全量重建已激活过的 Tab（浏览器进程死时所有 Tab 一起完）
-            ProcessFailed?.Invoke(e.ProcessFailedKind);
-            Recovering?.Invoke();
-        };
+            Unresponsive?.Invoke(info);
+            return;
+        }
+        if (kind is not (Failure.RenderProcessExited or Failure.BrowserProcessExited)) return;
+
+        // 浏览器退出时先同步摘掉整个快照，再优先恢复当前页。未访问的标签不参与。
+        TabInfo[] affected = kind == Failure.RenderProcessExited ? [info] :
+            _tabs.Where(t => t.View != null || t.PendingView != null)
+                .OrderByDescending(t => t == _active).ToArray();
+        if (kind == Failure.BrowserProcessExited) _env = null;
+        foreach (var tab in affected) ResetView(tab);
+        // 浏览器退出后仅恢复当前页和用户已发起的创建请求，其余保留元数据。
+        foreach (var tab in affected)
+        {
+            if (!_tabs.Contains(tab)) continue;
+            if (kind == Failure.BrowserProcessExited && tab != _active && tab.Creation == null) continue;
+            try
+            {
+                if (tab.Creation != null && tab.PendingView == null)
+                    _ = CreateAsync(tab, host, tab.Creation);
+                await EnsureTabAsync(tab.Id, host);
+                if (_active == tab) Activate(tab.Id);
+            }
+            catch (OperationCanceledException) when (!_tabs.Contains(tab)) { }
+            catch (Exception ex) { RecoveryFailed?.Invoke(tab, ex); }
+        }
     }
 
-
-    public static event Action<Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind>? ProcessFailed;
-    public static event Action? Recovering;
+    public static event Action<Failure>? ProcessFailed;
+    public event Action<TabInfo>? Unresponsive;
+    public event Action<TabInfo, Exception>? RecoveryFailed;
 
     private void WireTextPreview(Microsoft.Web.WebView2.WinForms.WebView2 view, AppSettings cfg)
     {
@@ -281,14 +309,14 @@ public sealed class WebTabService : IDisposable
         };
     }
 
-    private static void WireTitleSync(string id, string title, Microsoft.Web.WebView2.WinForms.WebView2 view)
+    private static void WireTitleSync(TabInfo info, WebView view)
     {
         // v0.4.3（用户 2026-08-31 指示）：Tab 只显示站点短名（学习文件/哔哩哔哩/Chat GPT/
         // DeepSeek/AI Studio），不拼页面标题——拼标题会把 Tab 横向拖长（B站标题特长）。
         // 页面标题变化不再反映到 Tab 文字；仍订阅事件，保证短名在标题抖动下稳定。
         view.CoreWebView2.DocumentTitleChanged += (s, e) =>
         {
-            TitleChanged?.Invoke(id, title);
+            if (info.View == view) TitleChanged?.Invoke(info.Id, info.Title);
         };
     }
 
@@ -312,7 +340,6 @@ public sealed class WebTabService : IDisposable
     /// 注意：BringToFront 是 WinForms 层调用（子 HWND 在宿主面板兄弟链内排序），
     /// 与曾用 Win32 SetWindowPos(HWND_TOP) 提顶不同——后者会越出宿主层级盖住 WPF 顶栏
     /// （2026-08-31 上午 z 序方案三连败的根源），勿混淆回退。
-    /// 目标为首页/文件（非网页）时才隐藏全部 WebView（此时可接受重建代价）。
     ///
     /// 完整实验档案（七个被否决方案 + 取证方法）见 windows-desktop-app skill：
     /// references/webview2-tab-switching.md
@@ -339,16 +366,13 @@ public sealed class WebTabService : IDisposable
     public void Activate(string? id)
     {
         var target = id == null ? null : _tabs.FirstOrDefault(t => t.Id == id);
+        _active = target;
         if (target?.View != null)
         {
-            foreach (var t in _tabs)
+            if (!target.View.Visible)
             {
-                if (t.View == null) continue;
-                if (!t.View.Visible)
-                {
-                    try { t.View.CoreWebView2.Resume(); } catch { }
-                    t.View.Visible = true;
-                }
+                try { target.View.CoreWebView2.Resume(); } catch { }
+                target.View.Visible = true;
             }
             target.View.BringToFront();
         }
@@ -358,6 +382,7 @@ public sealed class WebTabService : IDisposable
 
     public void Dispose()
     {
-        foreach (var t in _tabs) try { t.View?.Dispose(); } catch { }
+        _disposed = true;
+        foreach (var tab in _tabs.ToArray()) CloseTab(tab.Id);
     }
 }

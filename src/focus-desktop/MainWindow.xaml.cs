@@ -19,7 +19,7 @@ public partial class MainWindow : Window
 
     private readonly AppOptions _options;
     private readonly FocusModeService _focus;
-    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _clock = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
     // ---- 自由计时器（时间戳 + 冻结剩余，Focuser 模型） ----
@@ -34,7 +34,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, WpfButton> _tabButtons = new();
     private System.Windows.Forms.Panel? _hostPanel;
     private string _activeTab = "home";
-    private readonly HashSet<string> _everActivated = new();
+    private long _selection;
+    private bool _promptingForReload;
     private int _pdfCount; // PDF 多开计数
 
     // ---- 站点（Public v1 数据驱动：唯一真相 = SiteCatalog.ResolveSites(cfg)） ----
@@ -80,7 +81,7 @@ public partial class MainWindow : Window
         ExitButton.PreviewMouseLeftButtonDown += (_, _) => { if (_headerDetached) PersistentNavigationRequested?.Invoke(); };
 
         var cfg = AppSettings.LoadOrDefault();
-        _firstRunWizardPending = !cfg.IsConfigured() && !cfg.IsLegacyConfig(); // F1：首配轮延迟预热
+        _firstRunWizardPending = !cfg.IsConfigured() && !cfg.IsLegacyConfig();
         _filesRoot = cfg.StudyFolder;
         _currentDir = _filesRoot;
         InitSites(cfg); // Public v1：站点集/图标/有效域名全部由 SiteCatalog 从配置解析（不再硬编码）
@@ -120,22 +121,9 @@ public partial class MainWindow : Window
         PomoControl.SetPreviewMode(options.Preview || options.Dev || _firstRunWizardPending);
         PomoControl.LoadConfig(cfg);
 
-        // 时钟：顶栏小钟 + 首页大钟
-        _clock.Tick += (_, _) =>
-        {
-            var now = DateTime.Now;
-            BigClock.Text = now.ToString("HH:mm");
-            InlineClock.Text = now.ToString("HH:mm");
-            ClockDate.Text = now.ToString("M月d日 dddd");
-            UpdatePowerStatus();
-        };
+        _clock.Tick += (_, _) => RefreshClock();
+        RefreshClock();
         _clock.Start();
-        var n = DateTime.Now;
-        BigClock.Text = n.ToString("HH:mm");
-        InlineClock.Text = n.ToString("HH:mm");
-        ClockDate.Text = n.ToString("M月d日 dddd");
-        UpdatePowerStatus();
-
         // 自由计时器 tick
         _timer.Tick += (_, _) =>
         {
@@ -155,31 +143,35 @@ public partial class MainWindow : Window
                 _recoveryExitDone = true;
             }
         };
-        Closed += (_, _) => { _systemControls.Dispose(); _clock.Stop(); _timer.Stop(); try { _web?.Dispose(); } catch { } };
+        Closed += (_, _) =>
+        {
+            ++_selection;
+            _systemControls.Dispose();
+            _clock.Stop();
+            _timer.Stop();
+            WebTabService.TitleChanged -= OnTabTitleChanged;
+            WebTabService.Blocked -= OnBlocked;
+            _web?.Dispose();
+        };
     }
 
-    /// <summary>预热调度：启动 0.3s 后隐藏预热全部站（v0.5.2 起预热全程不可见——
-    /// 不再临时展开 WebHost，规避 19:28 视频回归的"首页上空白屏闪烁 1 秒"）。
-    /// v0.5.1：预热恢复（v0.4.1h 因坏死被砍，但砍掉后首开重站/PDF 要 3-10s 盲等——
-    /// 2026-08-31 视频里 PDF 首开 4s 黑白翻转就是此代价）。
-    /// F1（v1.0.1）：首配向导轮延迟预热——MainWindow 在 config 提交前构造，预热会按默认四站建
-    /// WebView 并把默认白名单捕获进导航策略；用户若取消了站点，当轮这些 WebView 仍持有旧策略
-    /// （重启才纠正）。首配轮先把预热推后，提交后由 NotifyConfigCommitted 立即触发。</summary>
-    private static readonly TimeSpan FirstRunWarmupDelay = TimeSpan.FromMinutes(15);
+    private void RefreshClock()
+    {
+        var now = DateTime.Now;
+        BigClock.Text = InlineClock.Text = now.ToString("HH:mm");
+        ClockDate.Text = now.ToString("M月d日 dddd");
+        UpdatePowerStatus();
+        _clock.Interval = TimeSpan.FromTicks(TimeSpan.TicksPerMinute - now.Ticks % TimeSpan.TicksPerMinute);
+    }
 
-    /// <summary>首配轮标志：config 未 configured 且非 legacy → 本轮预热推后至提交（F1）。
-    /// 延迟到提交后再预热（NotifyConfigCommitted）——首配轮 15 分钟内若用户一直不提交，
-    /// 兜底预热按默认四站建 WebView（旧行为，重启后按最终配置纠正）。</summary>
     private bool _firstRunWizardPending;
 
-    /// <summary>向导提交后由 App 层调用：消费首配标志 + 当轮立即预热（最终配置已落盘）。</summary>
     internal void NotifyConfigCommitted()
     {
         if (!_firstRunWizardPending) return;
         _firstRunWizardPending = false;
         PomoControl.SetPreviewMode(false);
         ApplyCommittedConfig();
-        _ = WarmupAfterDelayAsync();
     }
 
     internal void ConfigureDock(AppSettings settings, bool registerAppBarWhenActive)
@@ -320,23 +312,23 @@ public partial class MainWindow : Window
         if (_activeTab == "files") RenderFiles(); // 当前正停在文件页时立即重渲染
     }
 
-    private async Task WarmupAfterDelayAsync()
+    private void OnBlocked(string host) => Dispatcher.Invoke(() => ShowBlocked($"已拦截：{host}"));
+
+    private async void PromptForReload(WebTabService.TabInfo tab)
     {
-        var pendingAtSchedule = _firstRunWizardPending;
+        if (_promptingForReload || _activeTab != tab.Id || _web == null || _hostPanel == null) return;
+        _promptingForReload = true;
+        var view = tab.View;
         try
         {
-            await Task.Delay(pendingAtSchedule ? FirstRunWarmupDelay : TimeSpan.FromMilliseconds(300));
-            // 提交后已由 NotifyConfigCommitted 重新调度，丢弃首配轮的旧延迟任务。
-            if (pendingAtSchedule && !_firstRunWizardPending) return;
-            if (_web == null || _hostPanel == null) return;
-            // 用户抢先点开网页时优先接续该 Tab 的创建，再错峰预热其余站点。
-            var preferredTab = _activeTab is not "home" and not "files" ? _activeTab : null;
-            await _web.WarmupAllAsync(_hostPanel, preferredTab);
+            if (MessageBox.Show(this, "页面暂时没有响应。重新加载可能丢失未保存的内容。是否重新加载？",
+                    "Focus Desk", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes
+                && _web.Tabs.Contains(tab) && tab.View == view)
+                await _web.RecreateTabAsync(tab.Id, _hostPanel);
         }
-        catch (Exception ex)
-        {
-            CrashReporter.Write(ex, "warmup");
-        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowBlocked($"恢复页面失败：{ex.Message}"); }
+        finally { _promptingForReload = false; }
     }
 
     private async Task InitAsync()
@@ -380,25 +372,16 @@ public partial class MainWindow : Window
         {
             _web = new WebTabService();
             await _web.EnsureEnvironmentAsync();
-            WebTabService.Blocked += host => Dispatcher.Invoke(() => ShowBlocked($"已拦截：{host}"));
+            WebTabService.Blocked += OnBlocked;
             WebTabService.TitleChanged += OnTabTitleChanged;
-            WebTabService.Recovering += () => Dispatcher.InvokeAsync(async () =>
+            _web.Unresponsive += PromptForReload;
+            _web.RecoveryFailed += (tab, ex) =>
             {
-                ShowBlocked("网页进程已重启，正在恢复标签页…");
-                // 按原 URL 全量重建已激活过的 Tab
-                if (_hostPanel != null)
-                {
-                    foreach (var t in _web.Tabs)
-                    {
-                        if (_everActivated.Contains(t.Id))
-                        {
-                            try { await _web.RecreateTabAsync(t.Id, _hostPanel); } catch { }
-                        }
-                    }
-                    _web.Activate(_activeTab);
-                    RefreshTabVisuals();
-                }
-            });
+                CrashReporter.Write(ex, "tab-recovery");
+                if (_activeTab != tab.Id) return;
+                ActivateTab("home");
+                ShowBlocked("页面恢复失败，请重新点击标签页");
+            };
 
             // 懒加载：只注册元数据，首次激活才建控件（启动快 + 崩溃面小）
             _hostPanel = new System.Windows.Forms.Panel { Dock = System.Windows.Forms.DockStyle.Fill };
@@ -418,12 +401,6 @@ public partial class MainWindow : Window
             BuildTabBar();
             BuildHomeSiteButtons(); // 首页快捷入口按解析出的站点动态生成（v0.5.x 为 XAML 硬编码四站）
 
-            // 预热（v0.5.2 隐藏形态）：启动 0.3s 后错峰逐个建控件+导航，全程不可见。
-            // 首开站/PDF 时页面已就绪 —— 消除首开 3-10s 盲等（2026-08-31 视频 PDF 首开 4s 实锤）。
-            // 安全形态：控件以 Visible=false 创建（先于入宿主；坏死陷阱触发条件是
-            // 「折叠宿主内创建 visible=true 子控件」，隐藏子控件不在其列），宿主保持 Collapsed。
-            // 每站创建后 ExecuteScript 探活（防永久灰屏，失败销毁回退懒加载）。
-            _ = WarmupAfterDelayAsync();
         }
         catch (Exception ex)
         {
@@ -768,7 +745,7 @@ public partial class MainWindow : Window
             item.Click += (_, _) =>
             {
                 menu.IsOpen = false;
-                _ = OpenNewSiteTabAsync(s.TabKey, s.Title, s.Url);
+                OpenNewSiteTab(s.TabKey, s.Title, s.Url);
             };
             sp.Children.Add(item);
         }
@@ -780,7 +757,7 @@ public partial class MainWindow : Window
 
     /// <summary>开一个新站 Tab（preset 同站可多开：GPT 两个、B站 三个…；custom 单例——
     /// tab 被关掉后从「+」菜单重开即恢复原 id，避免动态站点多开 id 的持久化管理）。</summary>
-    private async Task OpenNewSiteTabAsync(string baseId, string title, string url)
+    private void OpenNewSiteTab(string baseId, string title, string url)
     {
         if (_firstRunWizardPending)
         {
@@ -799,22 +776,14 @@ public partial class MainWindow : Window
             id = $"{baseId}-{++n}";
         }
         var tabTitle = n == 1 ? title : $"{title} {n}";
-        var fallback = _activeTab;
-        var registered = false;
-        try
-        {
-            _web.RegisterTab(id, tabTitle, url);
-            registered = true;
-            AddWebTabButton(id, tabTitle);
-            await _web.EnsureTabAsync(id, _hostPanel);
-            ActivateTab(id);
-        }
-        catch (Exception ex)
-        {
-            if (registered) RemoveFailedTab(id, fallback);
-            ShowBlocked($"网页组件启动失败：{ex.Message}");
-            CrashReporter.Write(ex, $"new-tab-{id}");
-        }
+        RegisterAndSelect(id, tabTitle, url);
+    }
+
+    private void RegisterAndSelect(string id, string title, string url)
+    {
+        _web!.RegisterTab(id, title, url);
+        AddWebTabButton(id, title);
+        ActivateTab(id);
     }
 
     /// <summary>注册新 Tab 并立即显示在 Tab 条（PDF 多开用）。</summary>
@@ -870,21 +839,6 @@ public partial class MainWindow : Window
         else RefreshTabVisuals();
     }
 
-    private void RemoveFailedTab(string id, string fallback)
-    {
-        _web?.CloseTab(id);
-        if (_tabButtons.Remove(id, out var btn) && btn.Parent is System.Windows.Controls.Panel parent)
-            parent.Children.Remove(btn);
-        RefreshAddTabButton();
-
-        var target = _activeTab == id || !_tabButtons.ContainsKey(_activeTab) ? fallback : _activeTab;
-        if (!_tabButtons.ContainsKey(target)) target = "home";
-        _activeTab = target;
-        ApplyTabVisibility(target);
-        _web?.Activate(target);
-        RefreshTabVisuals();
-    }
-
     private void RefreshTabVisuals()
     {
         foreach (var (tid, btn) in _tabButtons)
@@ -908,60 +862,36 @@ public partial class MainWindow : Window
 
     private async void ActivateTab(string id)
     {
-        var previousTab = _activeTab;
+        var request = ++_selection;
+        var tab = _web?.Tabs.FirstOrDefault(t => t.Id == id);
+        if (tab == null && id is not ("home" or "files")) id = "home";
         _activeTab = id;
-
-        // 死 id 兜底（如冒泡点击已关闭的 Tab）：回首页，绝不留空白屏
-        var isWeb = _web != null && _web.Tabs.Any(t => t.Id == id);
-        if (!isWeb && id is not "home" and not "files")
+        if (tab != null && tab.View == null && _hostPanel != null)
         {
-            ActivateTab("home");
-            return;
-        }
-        // 懒加载：首次激活才真正创建 WebView2 控件。
-        if (isWeb && _web != null && _hostPanel != null)
-        {
-            var info = _web.Tabs.First(t => t.Id == id);
-            if (info.View == null)
+            OnTabTitleChanged(id, "加载中…");
+            RefreshTabVisuals();
+            try
             {
-                // 首次创建期间保留当前内容，避免把尚未就绪的 WebHost 黑底直接暴露给用户。
-                if (_tabButtons.TryGetValue(id, out var btn0) && btn0.Content is Border b0
-                    && b0.Child is System.Windows.Controls.Grid g0 && g0.Children[0] is StackPanel s0
-                    && s0.Children[0] is TextBlock t0)
-                    t0.Text = "加载中…";
-                RefreshTabVisuals();
-                var created = false;
-                try
-                {
-                    var ensured = await _web.EnsureTabAsync(id, _hostPanel);
-                    created = ensured.View != null;
-                }
-                catch (Exception ex)
-                {
-                    ShowBlocked($"网页组件启动失败：{ex.Message}");
-                    CrashReporter.Write(ex, $"lazy-tab-{id}");
-                }
-                var restored = _web.Tabs.FirstOrDefault(t => t.Id == id);
-                if (restored != null && _tabButtons.TryGetValue(id, out var btn1) && btn1.Content is Border b1
-                    && b1.Child is System.Windows.Controls.Grid g1 && g1.Children[0] is StackPanel s1
-                    && s1.Children[0] is TextBlock t1)
-                    t1.Text = restored.Title; // 恢复标题（创建期间标签可能已被用户关闭）
-                if (_activeTab != id) return; // 已切走：不动可见性（另一次 ActivateTab 负责最终状态）
-                if (!created)
-                {
-                    var fallback = previousTab != id && _tabButtons.ContainsKey(previousTab) ? previousTab : "home";
-                    _activeTab = fallback;
-                    ApplyTabVisibility(fallback);
-                    _web.Activate(fallback);
-                    RefreshTabVisuals();
-                    return;
-                }
+                await _web!.EnsureTabAsync(id, _hostPanel);
             }
+            catch (OperationCanceledException) when (request != _selection || !_web!.Tabs.Contains(tab)) { return; }
+            catch (Exception ex)
+            {
+                if (request != _selection || !_web!.Tabs.Contains(tab)) return;
+                ActivateTab("home");
+                ShowBlocked($"网页组件启动失败，可重新点击标签重试：{ex.Message}");
+                CrashReporter.Write(ex, $"lazy-tab-{id}");
+                return;
+            }
+            finally
+            {
+                if (_web!.Tabs.Contains(tab)) OnTabTitleChanged(id, tab.Title);
+            }
+            if (request != _selection || !_web.Tabs.Contains(tab)) return;
         }
 
         ApplyTabVisibility(id);
-        if (isWeb) _everActivated.Add(id);
-        _web?.Activate(id);
+        _web?.Activate(tab?.Id);
         RefreshTabVisuals();
     }
 
@@ -983,7 +913,6 @@ public partial class MainWindow : Window
     private void Nav_Files_Click(object sender, RoutedEventArgs e)
     {
         ActivateTab("files");
-        RenderFiles();
     }
 
     /// <summary>快捷入口：Tab 在就直接切，被关了就新开一个（浏览器习惯）。站点来自解析后的配置。
@@ -993,7 +922,6 @@ public partial class MainWindow : Window
         if (siteId == "files")
         {
             ActivateTab("files");
-            RenderFiles();
             return;
         }
         if (_firstRunWizardPending)
@@ -1004,7 +932,7 @@ public partial class MainWindow : Window
         var site = _sites.FirstOrDefault(s => s.TabKey == siteId);
         if (site == null) return;
         if (_web != null && _web.Tabs.Any(t => t.Id == site.TabKey)) ActivateTab(site.TabKey);
-        else _ = OpenNewSiteTabAsync(site.TabKey, site.Title, site.Url);
+        else OpenNewSiteTab(site.TabKey, site.Title, site.Url);
     }
 
     // ---------------- 自由计时器 ----------------
@@ -1195,7 +1123,7 @@ public partial class MainWindow : Window
         return btn;
     }
 
-    private async void OpenFile(string path)
+    private void OpenFile(string path)
     {
         if (_firstRunWizardPending)
         {
@@ -1223,27 +1151,7 @@ public partial class MainWindow : Window
 
                 var id = $"pdf-{++_pdfCount}";
                 var name = Path.GetFileNameWithoutExtension(path);
-                var fallback = _activeTab;
-                var registered = false;
-                try
-                {
-                    _web.RegisterTab(id, name, uri);
-                    registered = true;
-                    AddWebTabButton(id, name);
-                    // 关键：先把 WebHost 展开再创建——文件页态下 WebHost 是 Collapsed，
-                    // 折叠期创建的 WebView 会永久坏死（v0.4.1 像素实锤，skill 有档案）。
-                    // 全员常显架构下展开瞬间露的是 WinForms 面板底色（已压成深灰），
-                    // 不是旧内容，随后 Activate 提到最前，无视觉突变。
-                    WebHost.Visibility = Visibility.Visible;
-                    await _web.EnsureTabAsync(id, _hostPanel);
-                    ActivateTab(id);
-                }
-                catch (Exception ex)
-                {
-                    if (registered) RemoveFailedTab(id, fallback);
-                    ShowBlocked($"文件预览启动失败：{ex.Message}");
-                    CrashReporter.Write(ex, $"file-tab-{id}");
-                }
+                RegisterAndSelect(id, name, uri);
             }
             else
             {
@@ -1367,7 +1275,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// 真预览（F2）：向导「预览首页」把瞬态草稿 cfg 应用到首页可见面（专注语/快捷入口/番茄钟默认值/
     /// 文件根）。瞬态实例 Save 被抑制，预览态不落盘、返回向导后由正式提交或重启覆盖。不触碰 Tab 栏/Web 层
-    /// （站点标签在向导轮本就未注册进 TabBar，首轮白名单预热见 WarmupAfterDelayAsync 延迟逻辑）。
+    /// （站点标签在向导轮本就未注册进 TabBar，提交后才按最终配置登记站点）。
     /// </summary>
     internal void ApplyConfigPreview(AppSettings cfg)
     {

@@ -26,6 +26,7 @@ internal static class Program
             return WatchdogService.RunLoop(int.Parse(args[1]), long.Parse(args[2]), args[3]);
         if (args.Length == 1 && args[0] == "--pomodoro")
             return PomodoroRegression.Run();
+        if (args.Length == 1 && args[0] == "--tabs") return TabRegression.Run();
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "FlowFixture")
         {
             var delay = args.FirstOrDefault(arg => arg.StartsWith("--delay-window="))?[15..];
