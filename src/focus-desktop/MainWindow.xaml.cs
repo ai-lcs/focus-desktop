@@ -79,8 +79,12 @@ public partial class MainWindow : Window
         StartupProbe.Mark("config");
         _web = web ?? new WebTabService();
         _ = LoadHomeAsync();
+        StartupProbe.Mark("xamlStart");
 #endif
         InitializeComponent();
+#if INTEGRATION
+        StartupProbe.Mark("xamlEnd");
+#endif
         _systemControls = new SystemControls();
         SystemControlsHost.Child = _systemControls.Host;
         WindowTransitions.Disable(this);
@@ -135,6 +139,7 @@ public partial class MainWindow : Window
         RefreshClock();
         _clock.Start();
 #if INTEGRATION
+        StartupProbe.Mark("homeStart");
         InitializeHome();
         Loaded += (_, _) => StartupProbe.Mark("layout");
 #else

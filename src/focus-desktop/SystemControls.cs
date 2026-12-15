@@ -163,7 +163,17 @@ internal sealed class SystemControls : IDisposable
         Host.IsVisibleChanged += (_, _) =>
         {
             _volumePoll.IsEnabled = !_disposed && Host.IsVisible;
+#if INTEGRATION
+            // Enumerating all playback endpoints must not hold up the first layout.
+            if (_volumePoll.IsEnabled)
+                Host.Dispatcher.InvokeAsync(() =>
+                {
+                    if (_volumePoll.IsEnabled && !_audio.IsVisible && !_volumeDragging)
+                        SyncVolume();
+                }, DispatcherPriority.ContextIdle);
+#else
             if (_volumePoll.IsEnabled) SyncVolume();
+#endif
         };
         _audio.IsVisibleChanged += (_, _) =>
         {

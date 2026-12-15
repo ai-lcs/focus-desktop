@@ -33,7 +33,7 @@ class Probe
         app.Resources = (ResourceDictionary)XamlReader.Parse(resources.ToString());
         app.Startup += async (_, _) =>
         {
-            try { await Verify(args[0]).WaitAsync(TimeSpan.FromSeconds(120)); app.Shutdown(0); }
+            try { await Verify(args[0], args.Contains("--browser-exit")).WaitAsync(TimeSpan.FromSeconds(120)); app.Shutdown(0); }
             catch (Exception e) { Console.WriteLine(e); app.Shutdown(1); }
         };
         return app.Run();
@@ -44,7 +44,7 @@ class Probe
         else for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
             foreach (var item in Buttons(VisualTreeHelper.GetChild(node, i))) yield return item;
     }
-    static async Task Verify(string root)
+    static async Task Verify(string root, bool testBrowserExit)
     {
 
         if (File.Exists(Paths.ConfigFile)) throw new Exception("Use a fresh run folder.");
@@ -169,11 +169,25 @@ class Probe
         await Js("chrome.webview.postMessage('garbage')");
         await Task.Delay(300);
         Assert(!session.FreeStarted && pomo.WorkMinutes == 25, "malformed messages ignored");
-        await Js("($('task').dispatchEvent(new CompositionEvent('compositionstart')), $('task').value='mu', $('task').dispatchEvent(new Event('input')), $('task').dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true,isComposing:true})))");
+        await Js("""
+            $('editTask').click(),
+            $('task').dispatchEvent(new CompositionEvent('compositionstart')),
+            $('task').value='mu', $('task').dispatchEvent(new Event('input')),
+            $('task').dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true,isComposing:true})),
+            $('task').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+            """);
         await Task.Delay(150);
-        Assert(!session.FreeStarted && (string)Read("_goal")! == "", "IME preedit did not save or toggle timer");
-        await Js("($('task').value='目标 A', $('task').dispatchEvent(new CompositionEvent('compositionend')), $('done').click())");
-        await Check("goal marked", "$('done').getAttribute('aria-pressed')==='true'");
+        Assert(!session.FreeStarted && (string)Read("_goal")! == "" && await Js("document.activeElement===$('task') && $('task').value==='mu'") == "true",
+            "IME preedit kept focus without saving or toggling timer");
+        await Js("""
+            $('task').value='目标 A', $('task').dispatchEvent(new CompositionEvent('compositionend')),
+            $('task').dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true})),
+            $('task').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})),
+            $('done').click()
+            """);
+        await Check("Enter leaves committed goal and Space in input did not start timer",
+            "document.activeElement!==$('task') && $('done').getAttribute('aria-pressed')==='true'",
+            () => (bool)Read("_goalDone")! && !session.FreeStarted);
         Call("OpenHomeSettings");
         await Check("settings", "$('prefs').open");
         await Js("($('stars').click(), $('frost').value='34', $('frost').dispatchEvent(new Event('input')), $('showQuote').click())");
@@ -194,6 +208,13 @@ class Probe
         await Check("mini returns home", "true", () => Active() == "home");
         await Js("$('playFree').click()");
         await Check("pause free", "true", () => !session.FreeRunning && session.FreeStarted);
+        // Simulate a paused multi-day session in this window only.
+        typeof(FocusSession).GetField("_accumulated", flags)!.SetValue(session, new TimeSpan(2, 3, 4, 5));
+        Call("SyncHome");
+        await Check("elapsed hours do not wrap at midnight", "$('elapsed').textContent==='51:04:05'");
+        Tab("files");
+        await Wait("mini matches multi-day session", () => Task.FromResult(Find("返回计时器") != null && MiniTime() == "51:04:05"));
+        Tab("home");
         await Js("$('clearFree').click()");
         await Check("reset free", "$('elapsed').textContent==='00:00:00'", () => !session.FreeStarted);
         await Js("document.querySelector('[data-min=\"15\"]').click()");
@@ -276,13 +297,32 @@ class Probe
             await (Task)Call("LoadHomeAsync")!;
             await Check("rebuilt home", "$('task').value==='目标 A' && $('done').getAttribute('aria-pressed')==='true'", () => oldView.IsDisposed && Home() != oldView);
         }
-        var oldToken = Read("_token");
-        var beforeReload = Home()!;
-        beforeReload.CoreWebView2.Reload();
-        await Check("normal reload restored goal", "$('task').value==='目标 A' && $('done').getAttribute('aria-pressed')==='true'", () => Home() != beforeReload);
-        await Js($"chrome.webview.postMessage({{token:'{oldToken}',type:'free.start',id:999}})");
-        await Task.Delay(150);
-        Assert(!session.FreeStarted && !Equals(oldToken, Read("_token")), "late message from previous page rejected");
+        for (int i = 1; i <= 3; i++)
+        {
+            var oldToken = Read("_token");
+            var beforeReload = Home()!;
+            beforeReload.CoreWebView2.Reload();
+            await Check($"reload {i} restored goal and released previous view",
+                "$('task').value==='目标 A' && $('done').getAttribute('aria-pressed')==='true'",
+                () => beforeReload.IsDisposed && Home() != beforeReload && !Equals(oldToken, Read("_token")));
+            var sequence = (long)Read("_ack")!;
+            await Js($"chrome.webview.postMessage({{token:'{oldToken}',type:'free.start',id:999}})");
+            await Js($"chrome.webview.postMessage({{token:location.hash.slice(1),type:'free.start',id:{sequence}}})");
+            // Use a subsequent acknowledged command as a barrier for both stale messages.
+            await Js("($('done').click(), $('done').click())");
+            await Check("stale token and duplicate sequence ignored before fresh commands", "true",
+                () => (long)Read("_ack")! == sequence + 2 && (bool)Read("_goalDone")! && !session.FreeStarted);
+        }
+        await Js("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true}))");
+        await Check("Space starts timer after reload", "$('playFree').dataset.state==='pause'", () => session.FreeRunning);
+        await Js("""
+            document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true,repeat:true})),
+            document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true,ctrlKey:true})),
+            $('done').click()
+            """);
+        await Check("repeated and modified Space leave timer running", "true", () => !(bool)Read("_goalDone")! && session.FreeRunning);
+        await Js("($('done').click(), $('clearFree').click())");
+        await Check("goal restored and timer cleared", "true", () => (bool)Read("_goalDone")! && !session.FreeStarted);
         await Rebuild();
         await Check("appearance restored", "$('quote').hidden && $('frost').value==='34' && document.body.dataset.scene==='stars'");
         Assert(browser == Info("qa1").View && Visible("home"), "home retry kept website");
@@ -339,13 +379,45 @@ class Probe
         var rebuilt = Info("qa1").View!;
         Assert(browser.IsDisposed && rebuilt != browser && Info("qa2").View == unaffected, "single renderer recovery isolated");
         var failure = Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.BrowserProcessExited;
+        var failedHome = Home()!;
         await Task.WhenAll(Signal(rebuilt, failure), Signal(rebuilt, failure));
         await Page("qa1", "!!document.getElementById('draft')");
         Assert(Visible("qa1") && rebuilt.IsDisposed && web.Tabs.Count(t => t.View != null) == 1,
             "duplicate browser failure notifications recovered active tab only");
+        var lastSite = Info("qa1").View!;
+        Tab("home");
+        var homeRetry = (Button)Read("_retry")!;
+        await Wait("browser failure released home and offered retry", () => Task.FromResult(failedHome.IsDisposed && Home() == null && homeRetry.IsVisible));
+        homeRetry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Check("home retry preserved recovered site and session", "$('task').value==='目标 A' && $('phase').textContent==='小憩'",
+            () => Info("qa1").View == lastSite && !lastSite.IsDisposed);
+        if (testBrowserExit)
+        {
+            // Only the fresh fixture's WebView2 instance, never a browser selected by name.
+            var current = Home()!;
+            var core = current.CoreWebView2;
+            using var process = Process.GetProcessById((int)core.BrowserProcessId);
+            using var test = Process.GetCurrentProcess();
+            var profile = Path.TrimEndingDirectorySeparator(core.Environment.UserDataFolder);
+            Assert(profile.Equals(Path.Combine(Paths.DataDir, "WebViewProfile"), StringComparison.OrdinalIgnoreCase)
+                && process.ProcessName.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase)
+                && process.StartTime >= test.StartTime && core.BrowserProcessId == lastSite.CoreWebView2.BrowserProcessId,
+                "browser belongs to new isolated test profile");
+            process.Kill();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await Wait("real browser exit exposed retry", () => Task.FromResult(
+                !((bool)Read("_homeReady")!) && current.IsDisposed && lastSite.IsDisposed && homeRetry.IsVisible));
+            homeRetry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Check("real browser restart restored goal and timer", "$('task').value==='目标 A' && $('phase').textContent==='小憩'",
+                () => Home()!.CoreWebView2.BrowserProcessId != process.Id);
+            Tab("qa1");
+            await Wait("website available after real browser restart", async () => Info("qa1").View?.CoreWebView2 is { } restarted
+                && await restarted.ExecuteScriptAsync("!!document.getElementById('draft')") == "true");
+            lastSite = Info("qa1").View!;
+        }
         var last = Home()!;
         w.Close();
-        Assert(last.IsDisposed && browser.IsDisposed && !focus.IsActive, "disposed");
+        Assert(last.IsDisposed && lastSite.IsDisposed && !focus.IsActive, "disposed recovered home and site");
         // Simulate a hung runtime in the isolated profile, then retry with a real WebView.
         var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stalled = new WebTabService();
@@ -364,9 +436,12 @@ class Probe
         var retry = (Button)Read("_retry")!;
         Assert(calls == 3 && retry.IsVisible && Home() == null && ((TextBlock)Read("_homeStatus")!).Text.Contains("超时"),
             "runtime timeout kept native retry available");
-        delay.SetResult();
         retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Check("retry restored real WebView with empty new goal", "$('task').value==='' && !$('start').disabled");
+        var retried = Home()!;
+        delay.SetResult();
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert(Home() == retried && !retried.IsDisposed && (bool)Read("_homeReady")!, "late completion kept retried view");
         w.Close();
         var early = new MainWindow(options, new FocusModeService());
         early.ShowActivated = false; early.ShowInTaskbar = false; early.Left = early.Top = -15000;

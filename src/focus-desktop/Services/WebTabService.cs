@@ -19,17 +19,8 @@ public sealed class WebTabService : IDisposable
 {
     private CoreWebView2Environment? _env;
     private Task? _environmentCreation;
+    private int _environmentGeneration;
 
-    internal async Task<CoreWebView2Environment> GetEnvironmentAsync()
-    {
-        await EnsureEnvironmentAsync();
-        return _env!;
-    }
-
-    internal void InvalidateEnvironment(CoreWebView2Environment failed)
-    {
-        if (_env == failed) _env = null;
-    }
     private readonly List<TabInfo> _tabs = new();
     private readonly string _profileDir;
 
@@ -71,21 +62,40 @@ public sealed class WebTabService : IDisposable
         && Path.GetExtension(uri.LocalPath).ToLowerInvariant() is ".txt" or ".md";
 
     /// <summary>WebView2 Runtime 缺失时抛带安装指引的异常（UI 层转友好卡片）。</summary>
-    public Task EnsureEnvironmentAsync()
+    public Task EnsureEnvironmentAsync() => GetEnvironmentAsync();
+
+    internal void BeginEnvironmentCreation()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_env != null) return Task.CompletedTask;
-        if (_environmentCreation is { IsCompleted: false }) return _environmentCreation;
-        return _environmentCreation = CreateEnvironmentAsync();
+        if (_env == null) _environmentCreation ??= CreateEnvironmentAsync(++_environmentGeneration);
     }
 
-    private async Task CreateEnvironmentAsync()
+    internal async Task<CoreWebView2Environment> GetEnvironmentAsync()
+    {
+        BeginEnvironmentCreation();
+        if (_env != null) return _env;
+        var creation = _environmentCreation!;
+        try { await creation.WaitAsync(TimeSpan.FromSeconds(12)); }
+        finally
+        {
+            if (creation == _environmentCreation)
+            {
+                // WebView2 创建不可取消。重试时隔离超时后迟到的旧环境。
+                if (!creation.IsCompleted) ++_environmentGeneration;
+                _environmentCreation = null;
+            }
+        }
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _env ?? throw new InvalidOperationException("浏览器环境已失效，请重试。");
+    }
+
+    private async Task CreateEnvironmentAsync(int generation)
     {
         try
         {
             var env = await CoreWebView2Environment.CreateAsync(null, _profileDir, null);
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _env = env;
+            if (generation == _environmentGeneration) _env = env;
         }
         catch (WebView2RuntimeNotFoundException ex)
         {
@@ -114,7 +124,7 @@ public sealed class WebTabService : IDisposable
         WebView? view = null;
         try
         {
-            await EnsureEnvironmentAsync();
+            var env = await GetEnvironmentAsync();
             if (info.Creation != creation) return;
             view = new WebView
             {
@@ -131,7 +141,7 @@ public sealed class WebTabService : IDisposable
             info.PendingView = view;
             host.Controls.Add(view);
             if (IsLocalText(info.InitialUrl)) view.DefaultBackgroundColor = System.Drawing.Color.White;
-            await view.EnsureCoreWebView2Async(_env);
+            await view.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(12));
             if (info.PendingView != view) return;
             view.CoreWebView2.NavigationCompleted += async (_, e) =>
             {
@@ -159,7 +169,7 @@ public sealed class WebTabService : IDisposable
             cfg.Whitelist = effectiveWhitelist;
             cfg.LoginDomains = effectiveLoginDomains;
             WirePolicy(view, cfg);
-            WireTextPreview(view, cfg);
+            WireTextPreview(view, cfg, env);
             WireTitleSync(info, view);
             view.CoreWebView2.ProcessFailed += async (_, e) =>
             {
@@ -175,11 +185,11 @@ public sealed class WebTabService : IDisposable
         }
         catch (Exception ex)
         {
-            if (info.PendingView == view) creation.TrySetException(ex);
+            if (info.Creation == creation && info.PendingView == view) creation.TrySetException(ex);
         }
         finally
         {
-            if (info.PendingView == view)
+            if (info.Creation == creation && info.PendingView == view)
             {
                 info.PendingView = null;
                 info.Creation = null;
@@ -227,7 +237,7 @@ public sealed class WebTabService : IDisposable
     {
         // 先退出 WebView2 回调再释放控件或弹窗。旧控件的重复通知会在这里被过滤。
         await Task.Yield();
-        if (info.View != view) return;
+        if (info.View != view || _disposed) return;
         ProcessFailed?.Invoke(kind);
         if (kind == Failure.RenderProcessUnresponsive)
         {
@@ -236,11 +246,29 @@ public sealed class WebTabService : IDisposable
         }
         if (kind is not (Failure.RenderProcessExited or Failure.BrowserProcessExited)) return;
 
-        // 浏览器退出时先同步摘掉整个快照，再优先恢复当前页。未访问的标签不参与。
-        TabInfo[] affected = kind == Failure.RenderProcessExited ? [info] :
-            _tabs.Where(t => t.View != null || t.PendingView != null)
-                .OrderByDescending(t => t == _active).ToArray();
-        if (kind == Failure.BrowserProcessExited) _env = null;
+        if (kind == Failure.BrowserProcessExited)
+        {
+            if (_env != null) await HandleBrowserExitAsync(_env, host);
+            return;
+        }
+        await RecoverAsync([info], host, kind);
+    }
+
+    internal event Action? BrowserExited;
+
+    internal Task HandleBrowserExitAsync(CoreWebView2Environment failed, System.Windows.Forms.Control host)
+    {
+        if (_disposed || _env != failed) return Task.CompletedTask;
+        _env = null;
+        _environmentCreation = null;
+        BrowserExited?.Invoke();
+        var affected = _tabs.Where(t => t.View != null || t.PendingView != null)
+            .OrderByDescending(t => t == _active).ToArray();
+        return RecoverAsync(affected, host, Failure.BrowserProcessExited);
+    }
+
+    private async Task RecoverAsync(TabInfo[] affected, System.Windows.Forms.Control host, Failure kind)
+    {
         foreach (var tab in affected) ResetView(tab);
         // 浏览器退出后仅恢复当前页和用户已发起的创建请求，其余保留元数据。
         foreach (var tab in affected)
@@ -263,7 +291,7 @@ public sealed class WebTabService : IDisposable
     public event Action<TabInfo>? Unresponsive;
     public event Action<TabInfo, Exception>? RecoveryFailed;
 
-    private void WireTextPreview(Microsoft.Web.WebView2.WinForms.WebView2 view, AppSettings cfg)
+    private static void WireTextPreview(WebView view, AppSettings cfg, CoreWebView2Environment env)
     {
         var core = view.CoreWebView2;
         core.AddWebResourceRequestedFilter("file://*", CoreWebView2WebResourceContext.All);
@@ -277,7 +305,8 @@ public sealed class WebTabService : IDisposable
             catch (Exception ex) { html = TextPreview.Error(ex); }
             try
             {
-                e.Response = _env!.CreateWebResourceResponse(
+                if (view.IsDisposed) return;
+                e.Response = env.CreateWebResourceResponse(
                     new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
             }
             catch (Exception ex) { CrashReporter.Write(ex, "text-preview-response"); }

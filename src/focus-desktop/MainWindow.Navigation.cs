@@ -64,7 +64,6 @@ public partial class MainWindow
         }, _systemControls.Host, power);
         _bars.Sidebar.Width = 88;
         RefreshNavigation("");
-        DrawNavigation();
     }
 
     private void RegisterNavigationSites()

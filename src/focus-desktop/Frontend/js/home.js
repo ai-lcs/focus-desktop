@@ -12,6 +12,7 @@
     return seq;
   }
 
+  document.body.inert = true;
   document.body.classList.add('native');
   const folder = $('first');
   folder.id = 'studyFolder';
@@ -45,9 +46,12 @@
     $('date').textContent = now.getMonth() + 1 + '月' + now.getDate() + '日　星期' + '日一二三四五六'[now.getDay()];
     $('elapsed').textContent = pad(Math.floor(s.freeSeconds / 3600)) + ':' + fmt(s.freeSeconds % 3600);
     const freeLabel = s.freeRunning ? '暂停' : s.freeStarted ? '继续' : '开始';
-    $('playFree').dataset.state = s.freeRunning ? 'pause' : '';
-    $('playFree').innerHTML = icon(s.freeRunning ? 'pause' : 'play') + freeLabel;
-    $('playFree').title = freeLabel + '自由计时';
+    const play = $('playFree');
+    if (play.dataset.state === undefined || play.title !== freeLabel + '自由计时') {
+      play.dataset.state = s.freeRunning ? 'pause' : '';
+      play.innerHTML = icon(s.freeRunning ? 'pause' : 'play') + freeLabel;
+      play.title = freeLabel + '自由计时';
+    }
 
     const paused = s.phase && !s.running;
     $('phase').textContent = paused ? '已暂停' : s.hard && s.phase < 2 ? '硬性专注' :
@@ -191,7 +195,10 @@
       renderGoal(s.done);
     }
     if (s.ack >= appearanceId && JSON.stringify(options) !== JSON.stringify(s.appearance)) appearance(s.appearance);
-    if (first) requestAnimationFrame(() => send('painted'));
+    if (first) requestAnimationFrame(() => {
+      document.body.inert = false;
+      send('painted');
+    });
   });
   send('ready');
 })();

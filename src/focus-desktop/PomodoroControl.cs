@@ -63,7 +63,12 @@ public class PomodoroControl : System.Windows.Controls.UserControl
     private Button _btnStart = null!, _btnPause = null!, _btnReset = null!;
     private Button _hardToggle = null!;
     private Border _hardTrack = null!, _hardThumb = null!;
+#if INTEGRATION
+    // The integrated home keeps the session but replaces the entire card with WebView2.
+    public PomodoroControl() => Session = new FocusSession();
+#else
     public PomodoroControl() : this(new FocusSession()) { }
+#endif
 
     public PomodoroControl(FocusSession session)
     {

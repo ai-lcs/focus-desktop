@@ -43,10 +43,11 @@ public partial class MainWindow
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
         _web!.Unresponsive += PromptForReload;
+        _web.BrowserExited += OnBrowserExited;
         _web.RecoveryFailed += (tab, ex) =>
         {
             CrashReporter.Write(ex, "tab-recovery");
-            if (tab.Id != _activeTab) return;
+            if (_closed || tab.Id != _activeTab) return;
             ActivateTab("home");
             ShowBlocked("页面恢复失败，请重新点击标签页");
         };
@@ -174,7 +175,7 @@ public partial class MainWindow
             view.KeyDown += NavigationWebKeyDown;
             view.CreateControl();
             StartupProbe.Mark("loaded");
-            var env = await _web!.GetEnvironmentAsync().WaitAsync(TimeSpan.FromSeconds(12));
+            var env = await _web!.GetEnvironmentAsync();
             if (_homeView != view) return;
             StartupProbe.Mark("environment");
             var creation = view.EnsureCoreWebView2Async(env);
@@ -199,25 +200,25 @@ public partial class MainWindow
                     Dispatcher.InvokeAsync(async () => { if (view == _homeView) await LoadHomeAsync(); });
             };
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += (_, e) => Respond(env, e);
+            core.WebResourceRequested += (_, e) =>
+            {
+                if (view == _homeView) Respond(env, e);
+            };
             core.WebMessageReceived += (_, e) =>
             {
                 if (view == _homeView && e.Source == HomePage && core.Source == HomePage)
                     ReceiveHome(view, e.WebMessageAsJson);
             };
-            core.ProcessFailed += (_, e) =>
+            core.ProcessFailed += async (_, e) =>
             {
                 var kind = e.ProcessFailedKind;
-                Dispatcher.InvokeAsync(() =>
-                {
-                    if (view != _homeView) return;
-                    if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                        _web.InvalidateEnvironment(env);
-                    if (kind is CoreWebView2ProcessFailedKind.RenderProcessExited
-                        or CoreWebView2ProcessFailedKind.BrowserProcessExited
-                        or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
-                        HomeFailed("首页进程已停止响应。计时仍由本机继续。");
-                });
+                await Dispatcher.Yield();
+                if (view != _homeView) return;
+                if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    await _web.HandleBrowserExitAsync(env, _hostPanel!);
+                else if (kind is CoreWebView2ProcessFailedKind.RenderProcessExited
+                    or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                    HomeFailed("首页进程已停止响应。计时仍由本机继续。");
             };
             core.Navigate(HomePage);
             await _ready.Task.WaitAsync(TimeSpan.FromSeconds(12));
@@ -235,20 +236,28 @@ public partial class MainWindow
         var old = _homeView;
         _homeView = null;
         if (old == null) return;
-        _homeHost.Child = null;
-        old?.Dispose();
+        try { _homeHost.Child = null; }
+        catch (Exception ex) { CrashReporter.Write(ex, "home-detach"); }
+        try { old.Dispose(); }
+        catch (Exception ex) { CrashReporter.Write(ex, "home-dispose"); }
     }
 
     private void CloseHome()
     {
         _closed = true;
+        _homeReady = false;
+        _web!.BrowserExited -= OnBrowserExited;
+        _web.Unresponsive -= PromptForReload;
         Session.Pomodoro.Changed -= SyncHome;
         Session.Pomodoro.Tick -= SyncHome;
         ReleaseHomeView();
     }
 
+    private void OnBrowserExited() => HomeFailed("浏览器进程已退出。计时仍由本机继续。");
+
     private void HomeFailed(string message)
     {
+        if (_closed) return;
         _homeReady = false;
         _ready.TrySetResult(false);
         _homeHost.Visibility = Visibility.Collapsed;
@@ -305,7 +314,7 @@ public partial class MainWindow
 
     private async void ReceiveHome(WebView view, string json)
     {
-        if (json.Length > 1_060_000) return;
+        if (_closed || view != _homeView || json.Length > 1_060_000) return;
         try
         {
             using var doc = JsonDocument.Parse(json);
