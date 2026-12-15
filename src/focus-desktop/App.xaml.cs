@@ -24,7 +24,11 @@ public partial class App : System.Windows.Application
     internal FocusModeService Focus => _focus;
 
 #if FOCUS_PREVIEW
+#if INTEGRATION
+    protected override async void OnStartup(StartupEventArgs e)
+#else
     protected override void OnStartup(StartupEventArgs e)
+#endif
     {
         base.OnStartup(e);
 #if INTEGRATION
@@ -49,8 +53,13 @@ public partial class App : System.Windows.Application
             }
 #if INTEGRATION
             StartupProbe.Mark("profile");
-#endif
+            var web = new WebTabService();
+            try { await web.EnsureEnvironmentAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception ex) { CrashReporter.Write(ex, "environment-start"); }
+            MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService(), web);
+#else
             MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService());
+#endif
 #endif
             MainWindow.Show();
         }

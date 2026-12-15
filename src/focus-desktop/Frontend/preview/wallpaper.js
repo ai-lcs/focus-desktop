@@ -113,7 +113,7 @@
     fill(tint);
     const image = layer.toDataURL('image/png');
     if (image.length <= 1024 * 1024) {
-      bridge.postMessage({ type: 'wallpaper', image });
+      bridge.postMessage({ type: 'wallpaper', image, token: location.hash.slice(1) });
       sent = key;
     }
   }

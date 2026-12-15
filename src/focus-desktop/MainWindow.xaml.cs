@@ -64,10 +64,22 @@ public partial class MainWindow : Window
         InlineClockRegion.Visibility = Visibility.Visible;
     }
 
+#if INTEGRATION
+    public MainWindow(AppOptions options, FocusModeService focus, WebTabService? web = null)
+#else
     public MainWindow(AppOptions options, FocusModeService focus)
+#endif
     {
         _options = options;
         _focus = focus;
+#if INTEGRATION
+        var cfg = AppSettings.LoadOrDefault(out var status);
+        if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
+            throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
+        StartupProbe.Mark("config");
+        _web = web ?? new WebTabService();
+        _ = LoadHomeAsync();
+#endif
         InitializeComponent();
         _systemControls = new SystemControls();
         SystemControlsHost.Child = _systemControls.Host;
@@ -75,12 +87,7 @@ public partial class MainWindow : Window
         TabBar.PreviewMouseLeftButtonDown += (_, _) => { if (_headerDetached) PersistentNavigationRequested?.Invoke(); };
         ExitButton.PreviewMouseLeftButtonDown += (_, _) => { if (_headerDetached) PersistentNavigationRequested?.Invoke(); };
 
-#if INTEGRATION
-        var cfg = AppSettings.LoadOrDefault(out var status);
-        if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
-            throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
-        StartupProbe.Mark("config");
-#else
+#if !INTEGRATION
         var cfg = AppSettings.LoadOrDefault();
 #endif
         _firstRunWizardPending = !cfg.IsConfigured() && !cfg.IsLegacyConfig();
@@ -129,7 +136,7 @@ public partial class MainWindow : Window
         _clock.Start();
 #if INTEGRATION
         InitializeHome();
-        Loaded += async (_, _) => await LoadHomeAsync();
+        Loaded += (_, _) => StartupProbe.Mark("layout");
 #else
         _timer.Tick += (_, _) => RefreshFreeTimer();
         Loaded += async (_, _) => await InitAsync();
@@ -265,6 +272,14 @@ public partial class MainWindow : Window
     {
         var power = Forms.SystemInformation.PowerStatus;
         TopPower.Text = FormatPowerStatus(power.BatteryChargeStatus, power.PowerLineStatus, power.BatteryLifePercent);
+#if INTEGRATION
+        if (power.PowerLineStatus == Forms.PowerLineStatus.Online)
+        {
+            TopPower.Text = TopPower.Text.Replace("⚡ ", "");
+            BatteryFill.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(99, 243, 212));
+        }
+        else BatteryFill.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(227, 179, 65));
+#endif
         var hasBattery = power.BatteryChargeStatus != Forms.BatteryChargeStatus.Unknown
             && !power.BatteryChargeStatus.HasFlag(Forms.BatteryChargeStatus.NoSystemBattery);
         BatteryIcon.Visibility = hasBattery ? Visibility.Visible : Visibility.Collapsed;
@@ -1359,7 +1374,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                _focus.Recover();
+                if (_focus.HasRecoveryResponsibility) _focus.Recover();
                 ReturnToFocusDesk();
                 startBtn.IsEnabled = true;
                 var recoveryStatus = RecoveryService.WasActiveLastTime()

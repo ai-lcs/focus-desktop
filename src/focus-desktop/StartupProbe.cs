@@ -10,6 +10,7 @@ namespace focus_desktop;
 // Only the isolated measurement build synthesizes input. Times share Windows' performance counter.
 internal static class StartupProbe
 {
+#if STARTUP_PROBE
     private static readonly Dictionary<string, long> Samples = new();
 
     [Conditional("STARTUP_PROBE")]
@@ -54,5 +55,13 @@ internal static class StartupProbe
         catch (Exception ex) { CrashReporter.Write(ex, "startup-probe"); }
         finally { window.Close(); }
     }
+#else
+    [Conditional("STARTUP_PROBE")]
+    internal static void Mark(string stage) { }
+    [Conditional("STARTUP_PROBE")]
+    internal static void Prepare(MainWindow window) { }
+    [Conditional("STARTUP_PROBE")]
+    internal static void Click(WebView view, FocusSession session, MainWindow window) { }
+#endif
 }
 #endif

@@ -101,11 +101,11 @@
     renderGoal(done);
     goalId = send('goal', { goal: task.value, done });
   }
-  task.oncompositionstart = () => (composing = true);
-  task.oncompositionend = () => {
+  task.addEventListener('compositionstart', () => (composing = true));
+  task.addEventListener('compositionend', () => {
     composing = false;
     saveGoal(false);
-  };
+  });
   task.oninput = (e) => {
     if (!composing && !e.isComposing) saveGoal(false);
   };

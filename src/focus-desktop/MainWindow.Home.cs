@@ -41,9 +41,8 @@ public partial class MainWindow
     {
         Title = "Focus Desk · 3.0 集成预览 · 无锁";
         StartupProbe.Prepare(this);
-        _web = new WebTabService();
         WebTabService.Blocked += OnBlocked;
-        _web.Unresponsive += PromptForReload;
+        _web!.Unresponsive += PromptForReload;
         _web.RecoveryFailed += (tab, ex) =>
         {
             CrashReporter.Write(ex, "tab-recovery");
@@ -93,6 +92,7 @@ public partial class MainWindow
         Session.Pomodoro.Changed += SyncHome;
         Session.Pomodoro.Tick += SyncHome;
         StartupProbe.Mark("window");
+        SyncHome();
     }
 
     private static Stream Asset(string path) =>
@@ -172,11 +172,14 @@ public partial class MainWindow
             _homeHost.Visibility = Visibility.Visible;
             _homeHost.Child = view;
             view.KeyDown += NavigationWebKeyDown;
+            view.CreateControl();
             StartupProbe.Mark("loaded");
             var env = await _web!.GetEnvironmentAsync().WaitAsync(TimeSpan.FromSeconds(12));
             if (_homeView != view) return;
             StartupProbe.Mark("environment");
-            await view.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(12));
+            var creation = view.EnsureCoreWebView2Async(env);
+            await Task.Yield();
+            await creation.WaitAsync(TimeSpan.FromSeconds(12));
             if (_homeView != view) return;
             StartupProbe.Mark("controller");
             var core = view.CoreWebView2;
@@ -231,6 +234,7 @@ public partial class MainWindow
     {
         var old = _homeView;
         _homeView = null;
+        if (old == null) return;
         _homeHost.Child = null;
         old?.Dispose();
     }
@@ -250,6 +254,7 @@ public partial class MainWindow
         _homeHost.Visibility = Visibility.Collapsed;
         ReleaseHomeView();
         _failure = message;
+        _homeStatus.Text = message;
         _retry.Visibility = Visibility.Visible;
         SyncHome();
     }
@@ -275,7 +280,7 @@ public partial class MainWindow
 
     private void SyncHome()
     {
-        if (_closed) return;
+        if (_closed || _bars == null) return;
         var s = Session.Snapshot();
         var p = Session.Pomodoro;
         int phase = (int)s.Phase;
@@ -305,7 +310,10 @@ public partial class MainWindow
         {
             using var doc = JsonDocument.Parse(json);
             var m = doc.RootElement;
-            var type = m.GetProperty("type").GetString();
+            if (m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("type", out var command)
+                || command.ValueKind != JsonValueKind.String || !m.TryGetProperty("token", out var token)
+                || token.ValueKind != JsonValueKind.String || token.GetString() != _token) return;
+            var type = command.GetString();
             if (type == "wallpaper")
             {
                 const string prefix = "data:image/png;base64,";
@@ -315,8 +323,8 @@ public partial class MainWindow
                 MainLayout.Background = new ImageBrush(Decode(stream)) { Stretch = Stretch.Fill };
                 return;
             }
-            if (json.Length > 4096 || m.GetProperty("token").GetString() != _token ||
-                !m.GetProperty("id").TryGetInt64(out var id) || id <= _ack || id > int.MaxValue) return;
+            if (json.Length > 4096 || !m.TryGetProperty("id", out var sequence)
+                || sequence.ValueKind != JsonValueKind.Number || !sequence.TryGetInt64(out var id) || id <= _ack || id > int.MaxValue) return;
             if (type == "ready" && _ack == 0)
             {
                 StartupProbe.Mark("ready");
@@ -334,7 +342,7 @@ public partial class MainWindow
                 if (_settingsPending) { _settingsPending = false; PostHome(new { type = "settings" }); }
                 return;
             }
-            if (!_homeReady) return;
+            if (!_homeReady || (_activeTab != "home" && type is not ("photoFailed" or "goal" or "appearance"))) return;
             _ack = id;
             var p = Session.Pomodoro;
             switch (type)
@@ -355,8 +363,8 @@ public partial class MainWindow
                 case "goal":
                     var goal = m.GetProperty("goal").GetString();
                     if (goal == null || goal.Length > 42 || goal.Contains('\n') || goal.Contains('\r')) return;
-                    _goal = goal;
                     _goalDone = m.GetProperty("done").GetBoolean() && !string.IsNullOrWhiteSpace(goal);
+                    _goal = goal;
                     break;
                 case "appearance": _appearance.Update(m.GetProperty("appearance")); break;
                 case "import":
@@ -375,6 +383,7 @@ public partial class MainWindow
             }
             if (view == _homeView) SyncHome();
         }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException) { }
         catch (Exception ex)
         {
             if (view != _homeView) return;

@@ -18,8 +18,9 @@ public partial class MainWindow
     private PreviewBars _bars = null!;
     private readonly ScrollViewer _fileStrip = new()
     {
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        MaxHeight = 110,
         Visibility = Visibility.Collapsed
     };
     private bool _railVisible = true;
@@ -46,6 +47,7 @@ public partial class MainWindow
     {
         SystemControlsHost.Child = null;
         var power = (StackPanel)TopPower.Parent;
+        TopPower.FontSize = 12;
         ((StackPanel)power.Parent).Children.Remove(power);
         _bars = new PreviewBars((action, id) =>
         {
@@ -121,7 +123,7 @@ public partial class MainWindow
             _fileStrip.Content = null;
             return;
         }
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var row = new WrapPanel();
         row.Children.Add(_bars.FileButton("files", "文件列表", _activeTab == "files"));
         foreach (var file in files)
             row.Children.Add(_bars.FileButton(file.Id, file.Title, file.Id == _activeTab));

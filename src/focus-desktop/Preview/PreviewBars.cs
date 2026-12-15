@@ -95,6 +95,7 @@ internal sealed class PreviewBars
         var exitLabel = _exitLabel = Label("退出", 13);
         exitLabel.Margin = new Thickness(6, 0, 0, 0);
 #if INTEGRATION
+        battery.ToolTip = "电脑电源与剩余电量";
         var system = Row(_mini, _settings, controls, battery, Divider(),
 #else
         var system = Row(_mini, _settings, ActionButton(Icon("volume", 19), "音量", "volume"),
@@ -186,7 +187,11 @@ internal sealed class PreviewBars
         void AddTab(string id, string name, FrameworkElement icon, bool web)
         {
             bool current = active == id && external.Length == 0;
+#if INTEGRATION
+            var title = Label(name, web ? 11.5 : 13);
+#else
             var title = Label(name, web ? 12 : 13);
+#endif
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             title.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
             title.Margin = new Thickness(web ? 5 : 6, 0, 0, 0);

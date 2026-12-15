@@ -1,0 +1,380 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using focus_desktop;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Xml.Linq;
+using focus_desktop.Services;
+using Application = System.Windows.Application;
+using Button = System.Windows.Controls.Button;
+using WebView = Microsoft.Web.WebView2.WinForms.WebView2;
+
+class Probe
+{
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "preview-data")) throw new Exception("data guard");
+        Paths.EnsureDirectories();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var product = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "ProductApp.xaml"));
+        XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var resources = new XElement(p + "ResourceDictionary", new XAttribute(XNamespace.Xmlns + "x", "http://schemas.microsoft.com/winfx/2006/xaml"), product.Root!.Element(p + "Application.Resources")!.Elements());
+        app.Resources = (ResourceDictionary)XamlReader.Parse(resources.ToString());
+        app.Startup += async (_, _) =>
+        {
+            try { await Verify(args[0]).WaitAsync(TimeSpan.FromSeconds(120)); app.Shutdown(0); }
+            catch (Exception e) { Console.WriteLine(e); app.Shutdown(1); }
+        };
+        return app.Run();
+    }
+    static IEnumerable<Button> Buttons(DependencyObject node)
+    {
+        if (node is Button b) yield return b;
+        else for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            foreach (var item in Buttons(VisualTreeHelper.GetChild(node, i))) yield return item;
+    }
+    static async Task Verify(string root)
+    {
+
+        if (File.Exists(Paths.ConfigFile)) throw new Exception("Use a fresh run folder.");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var slowStarted = new TaskCompletionSource();
+        var allowResponse = new TaskCompletionSource();
+        async Task Serve(TcpClient client)
+        {
+            using (client)
+                try
+                {
+                    var stream = client.GetStream();
+                    using var reader = new StreamReader(stream);
+                    string? line = await reader.ReadLineAsync();
+                    if (line == null) return;
+                    while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+                    if (line.StartsWith("GET /2 ")) { slowStarted.TrySetResult(); await allowResponse.Task; }
+                    var response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n<title>QA</title><textarea id='draft'></textarea>";
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(response));
+                }
+                catch (IOException) { }
+        }
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                try { _ = Serve(await listener.AcceptTcpClientAsync()); }
+                catch (SocketException) { break; }
+                catch (ObjectDisposedException) { break; }
+            }
+        });
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var folder = Directory.CreateDirectory(Path.Combine(Paths.DataDir, "study")).FullName;
+        var file = Path.Combine(folder, "学习记录.txt");
+        File.WriteAllText(file, "focus-file-check");
+        var cfg = new AppSettings
+        {
+            SchemaVersion = 1,
+            Configured = true,
+            StudyFolder = folder,
+            FocusQuote = "QA-quote",
+            Whitelist = ["localhost"],
+            LoginDomains = [],
+            Sites = Enumerable.Range(1, 5).Select(i => new SiteCatalog.SiteEntry
+            {
+                Id = "qa" + i,
+                Title = "站点 " + i,
+                Url = $"http://localhost:{port}/{i}",
+                Domains = ["localhost"]
+            }).ToList()
+        };
+        cfg.Save();
+        var config = File.ReadAllBytes(Paths.ConfigFile);
+        var focus = new FocusModeService();
+        var options = new AppOptions(false, false, false, true);
+        var service = new WebTabService();
+        await service.EnsureEnvironmentAsync();
+        var w = new MainWindow(options, focus, service);
+        var type = w.GetType();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        object? Read(string key) => type.GetField(key, flags)!.GetValue(w);
+        object? Call(string key, params object[] args) => type.GetMethod(key, flags)!.Invoke(w, args);
+        WebView? Home() => Read("_homeView") as WebView;
+        string Active() => (string)Read("_activeTab")!;
+        void Tab(string id) => Call("ActivateTab", id);
+        Button? Find(string title) => Buttons(w).LastOrDefault(b => b.IsVisible && AutomationProperties.GetName(b) == title);
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.Left = w.Top = -15000; w.ShowActivated = false; w.ShowInTaskbar = false;
+        int calls = 0;
+        Task Gate() => (Task)Call("EnterWhenReadyAsync", (Func<Task>)(() => { calls++; return Task.CompletedTask; }))!;
+        var pending = Gate();
+        if (calls != 0 || pending.IsCompleted) throw new Exception("Early desktop entry");
+        w.Show();
+        Task<string> Js(string js) => Home()!.CoreWebView2.ExecuteScriptAsync("(()=>{const $=id=>document.getElementById(id);return (" + js + ")})()");
+        void Assert(bool ok, string label)
+        {
+            if (!ok) throw new Exception(label);
+            Console.WriteLine("PASS " + label);
+        }
+        async Task Wait(string label, Func<Task<bool>> test)
+        {
+            var t = Stopwatch.StartNew();
+            while (!await test())
+            {
+                if (t.Elapsed.TotalSeconds > 12) throw new Exception("Timeout " + label + " active=" + Active() + " ready=" + Read("_homeReady"));
+                await Task.Delay(50);
+            }
+            Console.WriteLine("PASS " + label);
+        }
+        Task Check(string label, string js = "true", Func<bool>? native = null) => Wait(label, async () =>
+            (bool)Read("_homeReady")! && Home()?.CoreWebView2 != null && (native?.Invoke() ?? true) && await Js(js) == "true");
+        async Task Capture(string file)
+        {
+            await Task.Delay(500);
+            var dpi = VisualTreeHelper.GetDpi(w);
+            using var image = new System.Drawing.Bitmap((int)Math.Round(w.ActualWidth * dpi.DpiScaleX), (int)Math.Round(w.ActualHeight * dpi.DpiScaleY), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            using (var graphics = System.Drawing.Graphics.FromImage(image))
+            {
+                var dc = graphics.GetHdc();
+                try { if (!PrintWindow(new WindowInteropHelper(w).Handle, dc, 2)) throw new Exception("PrintWindow failed"); }
+                finally { graphics.ReleaseHdc(dc); }
+            }
+            image.Save(Path.Combine(root, file + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            Console.WriteLine($"PrintWindow {file}: {image.Width}x{image.Height} {dpi.PixelsPerInchX} dpi");
+        }
+
+        await Check("home initialized", "$('quote').textContent==='QA-quote' && document.body.dataset.scene==='tide'");
+        var web = (WebTabService)Read("_web")!;
+        var session = (FocusSession)type.GetProperty("Session", flags)!.GetValue(w)!;
+        var pomo = session.Pomodoro;
+        Assert(!focus.IsActive && web.Tabs.Count == 5 && web.Tabs.All(t => new Uri(t.InitialUrl).IsLoopback), "preview only and five loopback sites");
+        await pending;
+        await Gate();
+        await Gate();
+        Assert(calls == 3 && !focus.IsActive, "shared readiness check with simulated entry and no desktop ownership");
+        Assert(web.Tabs.All(t => t.View == null), "no hidden website creation");
+        await Task.Delay(850);
+        await Capture("home");
+        await Js("chrome.webview.postMessage({token:'wrong',type:'free.start',id:99})");
+        await Js("chrome.webview.postMessage({token:location.hash.slice(1),type:'pomo.mode',minutes:-999,id:-1})");
+        await Js("chrome.webview.postMessage('garbage')");
+        await Task.Delay(300);
+        Assert(!session.FreeStarted && pomo.WorkMinutes == 25, "malformed messages ignored");
+        await Js("($('task').dispatchEvent(new CompositionEvent('compositionstart')), $('task').value='mu', $('task').dispatchEvent(new Event('input')), $('task').dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true,isComposing:true})))");
+        await Task.Delay(150);
+        Assert(!session.FreeStarted && (string)Read("_goal")! == "", "IME preedit did not save or toggle timer");
+        await Js("($('task').value='目标 A', $('task').dispatchEvent(new CompositionEvent('compositionend')), $('done').click())");
+        await Check("goal marked", "$('done').getAttribute('aria-pressed')==='true'");
+        Call("OpenHomeSettings");
+        await Check("settings", "$('prefs').open");
+        await Js("($('stars').click(), $('frost').value='34', $('frost').dispatchEvent(new Event('input')), $('showQuote').click())");
+        var path = Path.Combine(Paths.DataDir, "appearance.json");
+        await Check("appearance changes", "$('quote').hidden && $('frost').value==='34' && document.body.dataset.scene==='stars'",
+            () => File.Exists(path) && File.ReadAllText(path).Contains("34"));
+        await Capture("settings");
+        await Js("$('closePrefs').click()");
+        await Js("($('playFree').click(),$('playFree').click())");
+        await Check("free started", "$('elapsed').textContent!=='00:00:00'", () => session.FreeRunning);
+        Tab("files");
+        await Wait("mini on files", () => Task.FromResult(Active() == "files" && Find("返回计时器") != null));
+        string MiniTime() => ((TextBlock)Find("返回计时器")!.Content).Text;
+        var initialTime = MiniTime();
+        await Capture("mini");
+        await Wait("mini advances away from home", () => Task.FromResult(MiniTime() != initialTime));
+        Find("返回计时器")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Check("mini returns home", "true", () => Active() == "home");
+        await Js("$('playFree').click()");
+        await Check("pause free", "true", () => !session.FreeRunning && session.FreeStarted);
+        await Js("$('clearFree').click()");
+        await Check("reset free", "$('elapsed').textContent==='00:00:00'", () => !session.FreeStarted);
+        await Js("document.querySelector('[data-min=\"15\"]').click()");
+        await Check("pomo 15", "$('remaining').textContent==='15:00'", () => pomo.WorkMinutes == 15);
+        await Js("$('start').click()");
+        await Check("pomo start", "$('phase').textContent==='专注中'", () => pomo.IsRunning);
+        await Js("$('start').click()");
+        await Check("pomo pause", "$('phase').textContent==='已暂停'", () => !pomo.IsRunning);
+        await Js("$('reset').click()");
+        await Check("pomo reset", "$('phase').textContent==='准备专注'", () => pomo.CurrentPhase == PomodoroService.Phase.Idle);
+
+        WebTabService.TabInfo Info(string id) => web.Tabs.Single(t => t.Id == id);
+        Task Page(string id, string js) => Wait("page " + id, async () => Info(id).View?.CoreWebView2 is { } core && await core.ExecuteScriptAsync(js) == "true");
+        bool Visible(string id) => Active() == id && ((FrameworkElement)w.FindName("HomeView")).IsVisible == (id == "home") &&
+            ((FrameworkElement)w.FindName("WebHost")).IsVisible == (id != "home") &&
+            (id == "home" ? !((FrameworkElement)w.FindName("WebHost")).IsVisible : Info(id).View is { Visible: true, Parent: { } parent } target && parent.Controls.GetChildIndex(target) == 0);
+        var siteStart = Stopwatch.StartNew();
+        Tab("qa1");
+        Console.WriteLine("First site selection (ms) " + siteStart.ElapsedMilliseconds);
+        await Page("qa1", "!!document.getElementById('draft')");
+        Console.WriteLine("First loopback site DOM (ms) " + siteStart.ElapsedMilliseconds);
+        var browser = Info("qa1").View!;
+        await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('draft').value='saved';chrome.webview?.postMessage({type:'free.start',id:1})");
+        Tab("qa2");
+        await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Tab("home");
+        allowResponse.TrySetResult();
+        await Page("qa2", "!!document.getElementById('draft')");
+        Assert(Visible("home") && !session.FreeStarted, "slow response kept home and site message ignored");
+        Tab("qa3");
+        var old = Info("qa3");
+        Call("CloseTabById", "qa3");
+        Call("NavOrOpen", "qa3");
+        await Page("qa3", "!!document.getElementById('draft')");
+        Assert(Visible("qa3") && Info("qa3") != old && web.Tabs.Count == 5, "close and reopen during creation");
+        Tab("files");
+        var fileStart = Stopwatch.StartNew();
+        Call("OpenFile", file);
+        Console.WriteLine("First file selection (ms) " + fileStart.ElapsedMilliseconds);
+        var fileId = web.Tabs.Single(t => new Uri(t.InitialUrl).IsFile).Id;
+        await Page(fileId, "document.body.innerText.includes('focus-file-check')");
+        Console.WriteLine("First file DOM (ms) " + fileStart.ElapsedMilliseconds);
+        Assert(Visible(fileId) && web.Tabs.Count == 6, "local file outside five site slots");
+        await Capture("file");
+        string[] ids = ["qa4", "qa5", "files", "qa1", fileId, "qa3", "qa2", "home"];
+        for (int i = 0; i < 200; i++)
+        {
+            Tab(ids[i % ids.Length]);
+            if (i % 8 == 7) await Task.Delay(10);
+        }
+        await Page("qa4", "!!document.getElementById('draft')");
+        await Page("qa5", "!!document.getElementById('draft')");
+        Assert(Visible("home") && web.Tabs.Count == 6, "200 rapid switches settle on home");
+        var latencies = new List<double>();
+        for (int i = 0; i < 200; i++)
+        {
+            string id = $"qa{1 + i % 5}";
+            var watch = Stopwatch.StartNew();
+            Tab(id);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            if (!Visible(id)) throw new Exception("Wrong foreground " + id);
+            latencies.Add(watch.Elapsed.TotalMilliseconds);
+        }
+        latencies.Sort();
+        Console.WriteLine($"PASS 200 loaded switches, dispatcher P95 {latencies[189]:F2} ms");
+        var count = web.Tabs.Count;
+        var sixth = typeof(MainWindow).GetField("_sites", flags)!.GetValue(w) as List<SiteCatalog.SiteDef>;
+        Call("OpenSite", sixth![0] with { AllowMulti = true }, true);
+        Assert(web.Tabs.Count == count, "sixth site blocked with file open");
+        Tab("qa1");
+        await Page("qa1", "document.getElementById('draft').value==='saved'");
+        Assert(Visible("qa1") && browser == Info("qa1").View, "draft and WebView retained");
+        Tab("home");
+        async Task Rebuild()
+        {
+            var oldView = Home()!;
+            Call("HomeFailed", "QA failure");
+            try { await Gate(); throw new Exception("gate allowed failed home"); } catch (InvalidOperationException) { }
+            Assert(calls == 3, "failed home cannot enter");
+            await (Task)Call("LoadHomeAsync")!;
+            await Check("rebuilt home", "$('task').value==='目标 A' && $('done').getAttribute('aria-pressed')==='true'", () => oldView.IsDisposed && Home() != oldView);
+        }
+        var oldToken = Read("_token");
+        var beforeReload = Home()!;
+        beforeReload.CoreWebView2.Reload();
+        await Check("normal reload restored goal", "$('task').value==='目标 A' && $('done').getAttribute('aria-pressed')==='true'", () => Home() != beforeReload);
+        await Js($"chrome.webview.postMessage({{token:'{oldToken}',type:'free.start',id:999}})");
+        await Task.Delay(150);
+        Assert(!session.FreeStarted && !Equals(oldToken, Read("_token")), "late message from previous page rejected");
+        await Rebuild();
+        await Check("appearance restored", "$('quote').hidden && $('frost').value==='34' && document.body.dataset.scene==='stars'");
+        Assert(browser == Info("qa1").View && Visible("home"), "home retry kept website");
+        var appearance = type.GetFields(flags).Single(f => f.FieldType.Name == "HomeAppearance").GetValue(w)!;
+        var source = Path.Combine(folder, "wall.png");
+        using (var bmp = new System.Drawing.Bitmap(160, 90)) bmp.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+        async Task Import()
+        {
+            await (Task)appearance.GetType().GetMethod("ImportFileAsync", flags)!.Invoke(appearance, [source])!;
+        }
+        await Import();
+        await Rebuild();
+        await Check("local photo decoded", "$('photo').naturalWidth===160 && document.body.dataset.scene==='choose'");
+        await Js("$('removePhoto').click()");
+        var photos = Path.Combine(Paths.DataDir, "wallpaper");
+        await Check("remove photo", "!$('photo').hasAttribute('src')", () => !Directory.EnumerateFiles(photos).Any());
+        await Import();
+        File.WriteAllText(Directory.EnumerateFiles(photos).Single(), "invalid");
+        await Rebuild();
+        await Check("corrupt photo fallback", "!$('photo').hasAttribute('src') && document.body.dataset.scene==='tide'", () => !Directory.EnumerateFiles(photos).Any());
+        // Offline emulation is limited to this local WebView, never the user's network.
+        await Home()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+        await Home()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
+            """{"offline":true,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}""");
+        await Js("$('hard').click()");
+        await Check("hard preview 30", "$('remaining').textContent==='30:00'", () => pomo.HardWanted);
+        await Js("$('start').click()");
+        await Check("preview hard controls", "$('reset').disabled && $('start').disabled && $('hard').disabled && [...$('modes').children].every(b=>b.disabled)", () => pomo.HardLocked && !pomo.BlocksExit && !focus.IsActive);
+        await Js("($('reset').click(), $('start').click(), $('hard').click())");
+        await Task.Delay(300);
+        Assert(pomo.HardLocked && pomo.IsRunning && !focus.IsActive, "disabled controls kept timer");
+        var stale = Home()!;
+        await Rebuild();
+        Assert(pomo.HardLocked && pomo.IsRunning && stale.IsDisposed, "running session survived a failed home");
+        var ack = (long)Read("_ack")!;
+        await Js($"chrome.webview.postMessage({{token:location.hash.slice(1),type:'pomo.reset',id:{ack + 1}}})");
+        await Task.Delay(100);
+        Assert(pomo.HardLocked && pomo.IsRunning, "native session rejected reset");
+        // Move only this test session past its deadline, without changing the system clock or playing a beep.
+        ((IDisposable)Read("_pomoClock")!).Dispose();
+        typeof(PomodoroService).GetField("_deadline", flags)!.SetValue(pomo, TimeSpan.Zero);
+        session.Tick();
+        await Check("work expiry released hard controls", "$('phase').textContent==='小憩' && !$('reset').disabled && !$('hard').disabled",
+            () => !pomo.HardLocked && !pomo.HardWanted && pomo.CompletedCycles == 1 && pomo.CurrentPhase == PomodoroService.Phase.ShortBreak);
+        Assert(config.SequenceEqual(File.ReadAllBytes(Paths.ConfigFile)), "config unchanged");
+        // Inject duplicate notifications into the real recovery handler. Never terminate a system process.
+        Tab("qa1");
+        Task Signal(WebView view, Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind kind) =>
+            (Task)typeof(WebTabService).GetMethod("HandleFailureAsync", flags)!.Invoke(web,
+                [Info("qa1"), view, Read("_hostPanel"), kind])!;
+        var unaffected = Info("qa2").View;
+        await Signal(browser, Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessExited);
+        await Page("qa1", "!!document.getElementById('draft')");
+        var rebuilt = Info("qa1").View!;
+        Assert(browser.IsDisposed && rebuilt != browser && Info("qa2").View == unaffected, "single renderer recovery isolated");
+        var failure = Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.BrowserProcessExited;
+        await Task.WhenAll(Signal(rebuilt, failure), Signal(rebuilt, failure));
+        await Page("qa1", "!!document.getElementById('draft')");
+        Assert(Visible("qa1") && rebuilt.IsDisposed && web.Tabs.Count(t => t.View != null) == 1,
+            "duplicate browser failure notifications recovered active tab only");
+        var last = Home()!;
+        w.Close();
+        Assert(last.IsDisposed && browser.IsDisposed && !focus.IsActive, "disposed");
+        // Simulate a hung runtime in the isolated profile, then retry with a real WebView.
+        var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalled = new WebTabService();
+        typeof(WebTabService).GetField("_environmentCreation", flags)!.SetValue(stalled, delay.Task);
+        w = new MainWindow(options, new FocusModeService(), stalled)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -15000,
+            Top = -15000,
+            ShowActivated = false,
+            ShowInTaskbar = false
+        };
+        w.Show();
+        var initialGate = Gate();
+        try { await initialGate; throw new Exception("Timeout allowed entry"); } catch (InvalidOperationException) { }
+        var retry = (Button)Read("_retry")!;
+        Assert(calls == 3 && retry.IsVisible && Home() == null && ((TextBlock)Read("_homeStatus")!).Text.Contains("超时"),
+            "runtime timeout kept native retry available");
+        delay.SetResult();
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Check("retry restored real WebView with empty new goal", "$('task').value==='' && !$('start').disabled");
+        w.Close();
+        var early = new MainWindow(options, new FocusModeService());
+        early.ShowActivated = false; early.ShowInTaskbar = false; early.Left = early.Top = -15000;
+        early.WindowStartupLocation = WindowStartupLocation.Manual;
+        early.Show();
+        early.Close();
+        await Task.Delay(500);
+        Assert(type.GetField("_homeView", flags)!.GetValue(early) == null && !File.Exists(Paths.SessionStateFile),
+            "close while initializing and no desktop marker");
+    }
+}
