@@ -19,6 +19,17 @@ public sealed class WebTabService : IDisposable
 {
     private CoreWebView2Environment? _env;
     private Task? _environmentCreation;
+
+    internal async Task<CoreWebView2Environment> GetEnvironmentAsync()
+    {
+        await EnsureEnvironmentAsync();
+        return _env!;
+    }
+
+    internal void InvalidateEnvironment(CoreWebView2Environment failed)
+    {
+        if (_env == failed) _env = null;
+    }
     private readonly List<TabInfo> _tabs = new();
     private readonly string _profileDir;
 

@@ -1,0 +1,197 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const bridge = window.chrome.webview;
+  const token = location.hash.slice(1);
+  const prefs = $('prefs');
+  const task = $('task');
+  const photo = $('photo');
+  let seq = 0, state, options, goalId = 0, appearanceId = 0, composing = false, toast;
+
+  function send(type, payload = {}) {
+    bridge.postMessage({ type, id: ++seq, token, ...payload });
+    return seq;
+  }
+
+  document.body.classList.add('native');
+  const folder = $('first');
+  folder.id = 'studyFolder';
+  folder.className = 'link';
+  folder.textContent = '打开学习文件夹';
+  folder.title = '打开集成预览的隔离学习文件夹';
+  folder.onclick = () => send('studyFolder');
+  $('hard').title = '开启后预选 30 分钟，专注段内不能暂停、重置或更改时长';
+  $('upload').remove();
+  $('saveStatus').textContent = '自定义照片仅保存在本机。';
+  const paths = {
+    circle: 'M12 2a10 10 0 1 0 .001 0',
+    pencil: 'M4 16 16 4q1-1 2 0l2 2q1 1 0 2L8 20l-5 1Z M14 6l4 4',
+    check: 'M4 12l5 5L20 6',
+    lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+    play: 'M6 4 19 12 6 20Z',
+    pause: 'M6 5h3v14H6zm9 0h3v14h-3z',
+  };
+  function icon(key) {
+    const fill = key === 'play' || key === 'pause' ? 'currentColor' : 'none';
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="currentColor" stroke-width="1.75"
+      stroke-linecap="round" stroke-linejoin="round" fill="${fill}" d="${paths[key]}"/></svg>`;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmt = (n) => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
+  const time = (date) => pad(date.getHours()) + ':' + pad(date.getMinutes());
+
+  function renderTimers(s) {
+    const now = new Date();
+    $('clock').textContent = time(now);
+    $('date').textContent = now.getMonth() + 1 + '月' + now.getDate() + '日　星期' + '日一二三四五六'[now.getDay()];
+    $('elapsed').textContent = pad(Math.floor(s.freeSeconds / 3600)) + ':' + fmt(s.freeSeconds % 3600);
+    const freeLabel = s.freeRunning ? '暂停' : s.freeStarted ? '继续' : '开始';
+    $('playFree').dataset.state = s.freeRunning ? 'pause' : '';
+    $('playFree').innerHTML = icon(s.freeRunning ? 'pause' : 'play') + freeLabel;
+    $('playFree').title = freeLabel + '自由计时';
+
+    const paused = s.phase && !s.running;
+    $('phase').textContent = paused ? '已暂停' : s.hard && s.phase < 2 ? '硬性专注' :
+      ['准备专注', '专注中', '小憩', '长憩'][s.phase];
+    $('remaining').textContent = fmt(s.remaining);
+    document.querySelector('.arc').setAttribute('stroke-dasharray', 100 * s.remaining / s.duration + ' 100');
+    $('cycles').innerHTML = Array.from({ length: Math.min(12, s.cycles) },
+      (_, i) => '<i class="' + (i <= s.round % s.cycles ? 'lit' : '') + '"></i>').join('');
+    $('cycles').title = '已完成 ' + s.round + ' 轮，每 ' + s.cycles + ' 轮长休息';
+    $('hard').setAttribute('aria-checked', s.hard);
+    $('reset').hidden = !s.phase;
+    $('start').disabled = $('reset').disabled = $('hard').disabled = s.locked;
+    $('start').dataset.state = s.running && !s.locked ? 'pause' : '';
+    $('start').innerHTML = s.locked ? icon('lock') + '专注中' : s.running ? icon('pause') + '暂停' :
+      icon('play') + (s.phase ? '继续' : '开始专注');
+    for (const b of $('modes').children) {
+      b.classList.toggle('chosen', +b.dataset.min === s.work);
+      b.disabled = s.running || s.locked;
+    }
+    const end = time(new Date(+now + s.remaining * 1000));
+    const next = s.phase > 1 ? '随后专注 ' + s.work :
+      '随后休息 ' + ((s.round + 1) % s.cycles ? s.shortBreak : s.longBreak);
+    $('warning').textContent = s.hard && s.phase < 2 ? '专注段内无法暂停、重置或更改时长' :
+      (paused ? '计时已暂停' : '预计 ' + end + ' 结束') + ' · ' + next + ' 分钟';
+  }
+
+  $('modes').innerHTML = [15, 25, 30, 45, 60]
+    .map((n) => `<button title="${n} 分钟" data-min="${n}">${n}</button>`).join('');
+  $('modes').onclick = (e) => {
+    if (e.target.dataset.min) send('pomo.mode', { minutes: +e.target.dataset.min });
+  };
+  $('start').onclick = () => send(state.running ? 'pomo.pause' : 'pomo.start');
+  $('reset').onclick = () => send('pomo.reset');
+  $('hard').onclick = () => send('pomo.hard', { enabled: !state.hard });
+  $('playFree').onclick = () => send(state.freeRunning ? 'free.pause' : 'free.start');
+  $('clearFree').onclick = () => send('free.reset');
+  document.addEventListener('keydown', (e) => {
+    if (!state || prefs.open || e.isComposing || e.code !== 'Space' || e.ctrlKey || e.altKey || e.metaKey ||
+        e.target.closest('input,textarea,[contenteditable],button:focus-visible')) return;
+    e.preventDefault();
+    if (!e.repeat) $('playFree').click();
+  });
+
+  function renderGoal(done) {
+    $('done').disabled = !task.value.trim();
+    $('done').setAttribute('aria-pressed', done);
+    $('done').innerHTML = icon(done ? 'check' : 'circle');
+    $('done').title = done ? '取消完成' : '标记完成';
+  }
+  function saveGoal(done) {
+    renderGoal(done);
+    goalId = send('goal', { goal: task.value, done });
+  }
+  task.oncompositionstart = () => (composing = true);
+  task.oncompositionend = () => {
+    composing = false;
+    saveGoal(false);
+  };
+  task.oninput = (e) => {
+    if (!composing && !e.isComposing) saveGoal(false);
+  };
+  task.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !composing && e.keyCode !== 229) task.blur();
+  };
+  $('editTask').innerHTML = icon('pencil');
+  $('editTask').onclick = () => {
+    task.focus();
+    task.select();
+  };
+  $('done').onclick = () => saveGoal($('done').getAttribute('aria-pressed') !== 'true');
+
+  function appearance(a) {
+    options = a;
+    for (const key of ['frost', 'shade']) {
+      const unit = key === 'frost' ? 'px' : '%';
+      $(key).value = a[key];
+      $(key + 'Value').textContent = a[key] + unit;
+      document.body.style.setProperty('--' + key, a[key] + unit);
+    }
+    for (const key of ['showTask', 'showQuote']) $(key).setAttribute('aria-checked', a[key]);
+    $('quote').hidden = !a.showQuote;
+    $('intention').hidden = !a.showTask;
+    if (a.photoUrl !== (photo.getAttribute('src') || '')) {
+      for (const img of [photo, $('sample')]) {
+        if (a.photoUrl) img.src = a.photoUrl;
+        else img.removeAttribute('src');
+      }
+    }
+    const custom = a.scene === 'choose' && !!a.photoUrl;
+    document.body.dataset.scene = a.scene;
+    document.body.classList.toggle('hasPhoto', custom);
+    for (const id of ['tide', 'stars', 'dunes', 'choose']) $(id).setAttribute('aria-pressed', a.scene === id);
+    $('shadeLine').hidden = !custom;
+    $('sample').hidden = $('removePhoto').hidden = !a.photoUrl;
+    $('choose').querySelector('svg').style.display = a.photoUrl ? 'none' : '';
+    $('chooseLabel').textContent = custom ? '更换照片' : a.photoUrl ? '我的照片' : '选择照片';
+  }
+  function change(patch) {
+    appearance({ ...options, ...patch });
+    appearanceId = send('appearance', { appearance: options });
+  }
+  photo.onerror = () => {
+    if (options.photoUrl) send('photoFailed', { photoUrl: options.photoUrl });
+  };
+  for (const key of ['frost', 'shade']) $(key).oninput = (e) => change({ [key]: +e.target.value });
+  for (const key of ['showTask', 'showQuote']) $(key).onclick = () => change({ [key]: !options[key] });
+  for (const scene of ['tide', 'stars', 'dunes']) $(scene).onclick = () => change({ scene });
+  $('choose').onclick = () => {
+    if (options.photoUrl && options.scene !== 'choose') change({ scene: 'choose' });
+    else send('import');
+  };
+  $('removePhoto').onclick = () => send('remove');
+  $('defaults').onclick = () => change({ scene: 'tide', frost: 26, shade: 48 });
+  $('closePrefs').onclick = () => prefs.close();
+  prefs.onclick = (e) => {
+    if (e.target !== prefs) return;
+    const r = prefs.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) prefs.close();
+  };
+
+  bridge.addEventListener('message', ({ data: s }) => {
+    if (s.type === 'settings') return prefs.open ? prefs.close() : prefs.showModal();
+    if (s.type === 'error') {
+      if (prefs.open) $('saveStatus').textContent = s.message;
+      else {
+        clearTimeout(toast);
+        $('notice').textContent = s.message;
+        $('notice').hidden = false;
+        toast = setTimeout(() => ($('notice').hidden = true), 2300);
+      }
+      return;
+    }
+    if (s.type !== 'snapshot' || s.version <= state?.version) return;
+    const first = !state;
+    state = s;
+    document.body.style.setProperty('--rail', s.rail === false ? '0px' : '88px');
+    $('quote').textContent = s.quote;
+    renderTimers(s);
+    if (!composing && s.ack >= goalId) {
+      if (task.value !== s.goal) task.value = s.goal;
+      renderGoal(s.done);
+    }
+    if (s.ack >= appearanceId && JSON.stringify(options) !== JSON.stringify(s.appearance)) appearance(s.appearance);
+    if (first) requestAnimationFrame(() => send('painted'));
+  });
+  send('ready');
+})();

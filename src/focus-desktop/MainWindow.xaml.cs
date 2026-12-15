@@ -75,7 +75,14 @@ public partial class MainWindow : Window
         TabBar.PreviewMouseLeftButtonDown += (_, _) => { if (_headerDetached) PersistentNavigationRequested?.Invoke(); };
         ExitButton.PreviewMouseLeftButtonDown += (_, _) => { if (_headerDetached) PersistentNavigationRequested?.Invoke(); };
 
+#if INTEGRATION
+        var cfg = AppSettings.LoadOrDefault(out var status);
+        if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
+            throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
+        StartupProbe.Mark("config");
+#else
         var cfg = AppSettings.LoadOrDefault();
+#endif
         _firstRunWizardPending = !cfg.IsConfigured() && !cfg.IsLegacyConfig();
         _filesRoot = cfg.StudyFolder;
         _currentDir = _filesRoot;
@@ -120,9 +127,13 @@ public partial class MainWindow : Window
         _clock.Tick += (_, _) => RefreshClock();
         RefreshClock();
         _clock.Start();
+#if INTEGRATION
+        InitializeHome();
+        Loaded += async (_, _) => await LoadHomeAsync();
+#else
         _timer.Tick += (_, _) => RefreshFreeTimer();
-
         Loaded += async (_, _) => await InitAsync();
+#endif
         Closing += (_, e) =>
         {
             if (!_recoveryExitDone)
@@ -138,10 +149,30 @@ public partial class MainWindow : Window
             _clock.Stop();
             _timer.Stop();
             _pomoClock.Dispose();
+#if INTEGRATION
+            CloseHome();
+#else
             WebTabService.TitleChanged -= OnTabTitleChanged;
+#endif
+            _ready.TrySetCanceled();
             WebTabService.Blocked -= OnBlocked;
             _web?.Dispose();
         };
+    }
+
+    private TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal async Task EnterWhenReadyAsync(Func<Task> enter)
+    {
+        var pending = _ready;
+        if (!await pending.Task.WaitAsync(TimeSpan.FromSeconds(15)) || pending != _ready || !IsVisible
+            || !IsLoaded || !ExitButton.IsEnabled)
+            throw new InvalidOperationException("首页或退出入口尚未准备好。");
+#if INTEGRATION
+        if (!_homeReady || !_bars.Header.IsVisible || !_bars.Header.IsEnabled)
+            throw new InvalidOperationException("首页已失去响应。");
+#endif
+        await enter();
     }
 
     private void RefreshClock()
@@ -280,6 +311,7 @@ public partial class MainWindow : Window
     {
         var cfg = AppSettings.LoadOrDefault(); // 最终配置已原子落盘（向导 Completed 在 Save 之后）
         InitSites(cfg);
+#if !INTEGRATION
         if (_web != null)
         {
             // 注册表对齐最终站点集：删被取消的、加新勾选的（懒加载，不动控件）
@@ -293,6 +325,7 @@ public partial class MainWindow : Window
         BuildTabBar();          // 按对齐后的注册表重建 Tab 条（含 home/files 固定页）
         BuildHomeSiteButtons(); // 首页快捷入口按最终站点集重建
 
+#endif
         // 提交后当轮刷新非站点面（截图实锤：文件页路径停在默认 Documents\Focus、专注语停在旧值）
         _filesRoot = cfg.StudyFolder;
         _currentDir = _filesRoot;
@@ -320,6 +353,7 @@ public partial class MainWindow : Window
         finally { _promptingForReload = false; }
     }
 
+#if !INTEGRATION
     private async Task InitAsync()
     {
         if (_options.Smoke)
@@ -389,10 +423,13 @@ public partial class MainWindow : Window
 
             BuildTabBar();
             BuildHomeSiteButtons(); // 首页快捷入口按解析出的站点动态生成（v0.5.x 为 XAML 硬编码四站）
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            _ready.TrySetResult(HomeView.IsLoaded && ExitButton.IsLoaded);
 
         }
         catch (Exception ex)
         {
+            _ready.TrySetResult(false);
             App.SmokeLog($"web init failed: {ex.Message}");
             CrashReporter.Write(ex, "web-init");
             // Runtime 缺失/环境失败：中央友好卡片（不白屏死等）
@@ -927,6 +964,7 @@ public partial class MainWindow : Window
 
     // ---------------- 自由计时器 ----------------
 
+#endif
     private void Timer_Toggle_Click(object sender, RoutedEventArgs e) => ToggleTimer();
     private void Timer_Reset_Click(object sender, RoutedEventArgs e) => ResetTimer();
 
@@ -1188,6 +1226,7 @@ public partial class MainWindow : Window
 
     // ---------------- 键盘：空格计时 ----------------
 
+#if !INTEGRATION
     protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
@@ -1238,6 +1277,7 @@ public partial class MainWindow : Window
         }
     }
 
+#endif
     // ---------------- 其他 ----------------
 
     // 注：v0.4.x 的 SwitchMask 过渡遮罩已删（v0.5.1）：它是 WPF 层 Border，
@@ -1267,7 +1307,9 @@ public partial class MainWindow : Window
         _currentDir = _filesRoot;
         PomoControl.LoadConfig(cfg);
         InitSites(cfg);
+#if !INTEGRATION
         BuildHomeSiteButtons();
+#endif
         RenderFiles();
     }
 
@@ -1309,7 +1351,7 @@ public partial class MainWindow : Window
             try
             {
                 startBtn.IsEnabled = false;
-                await _focus.EnterAsync(); // Final layout before lock is complete.
+                await EnterWhenReadyAsync(_focus.EnterAsync); // Final layout before lock is complete.
                 FirstRunSetup.CompleteSetup();
                 banner.Visibility = Visibility.Collapsed;
                 ApplyFocusModeBounds();
@@ -1354,11 +1396,15 @@ public partial class MainWindow : Window
             App.SmokeLog("window: content rendered while an approved external app is foreground; activation skipped");
             return;
         }
+#if STARTUP_PROBE
+        return;
+#else
         // 显式夺取前台：Windows ForegroundLockTimeout 可能阻止新进程抢焦点
         Activate();
         var hwnd = new WindowInteropHelper(this).Handle;
         SetForegroundWindow(hwnd);
         App.SmokeLog("window: content rendered, foreground claimed");
+#endif
     }
 
     [DllImport("user32.dll")]

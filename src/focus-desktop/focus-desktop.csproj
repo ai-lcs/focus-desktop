@@ -21,7 +21,7 @@
     <FileVersion>2.1.5.0</FileVersion>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(FocusPreview)' == 'Backend' or '$(FocusPreview)' == 'A2'">
+  <PropertyGroup Condition="'$(FocusPreview)' == 'Backend' or '$(FocusPreview)' == 'A2' or '$(FocusPreview)' == 'Integration'">
     <DefineConstants>$(DefineConstants);FOCUS_PREVIEW</DefineConstants>
     <Version>3.0.0-preview</Version>
     <FileVersion>3.0.0.0</FileVersion>
@@ -30,8 +30,19 @@
   <PropertyGroup Condition="'$(FocusPreview)' == 'A2'">
     <DefineConstants>$(DefineConstants);A2_PREVIEW</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(FocusPreview)' == 'Integration'">
+    <DefineConstants>$(DefineConstants);INTEGRATION</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FocusPreview)' == 'Integration' and '$(StartupProbe)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARTUP_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FocusPreview)' == 'Integration'">
+    <EmbeddedResource Include="Frontend/**/*" Exclude="Frontend/preview/mock.js;Frontend/preview/native.js">
+      <LogicalName>ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
   <ItemGroup Condition="'$(FocusPreview)' == 'A2'">
-    <EmbeddedResource Include="Frontend/**/*">
+    <EmbeddedResource Include="Frontend/**/*" Exclude="Frontend/js/**">
       <LogicalName>ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>

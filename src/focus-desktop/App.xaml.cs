@@ -27,6 +27,10 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+#if INTEGRATION
+        StartupProbe.Mark("startup");
+        WireGlobalExceptionHandlers();
+#endif
         // Preview builds never enter the normal desktop ownership or recovery paths.
         try
         {
@@ -43,6 +47,9 @@ public partial class App : System.Windows.Application
                 new AppSettings { Configured = true, StudyFolder = study, ExternalAppsConfirmed = true,
                     ExternalApps = new() }.Save();
             }
+#if INTEGRATION
+            StartupProbe.Mark("profile");
+#endif
             MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService());
 #endif
             MainWindow.Show();
@@ -266,7 +273,7 @@ public partial class App : System.Windows.Application
             }
             else
             {
-                try { await _focus.EnterAsync(); WindowTransitions.SetVisible(main, true); } // Final bounds before first visible frame.
+                try { await main.EnterWhenReadyAsync(_focus.EnterAsync); WindowTransitions.SetVisible(main, true); } // Final bounds before first visible frame.
                 catch (Exception ex)
                 {
                     main.ReturnToFocusDesk();
@@ -311,7 +318,7 @@ public partial class App : System.Windows.Application
                     return;
                 }
 
-                try { await _focus.EnterAsync(); }
+                try { await main.EnterWhenReadyAsync(_focus.EnterAsync); }
                 catch (Exception ex)
                 {
                     main.ReturnToFocusDesk();
