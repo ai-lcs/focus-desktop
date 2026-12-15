@@ -18,10 +18,14 @@ public static class Paths
     /// <summary>Portable 布局标记文件（zip 发布时放置；Inno 安装包不含）。</summary>
     private static readonly string PortableFlag = Path.Combine(BaseDir, "portable.flag");
 
+#if FOCUS_PREVIEW
+    public static readonly string DataDir = Path.Combine(BaseDir, "preview-data");
+#else
     public static readonly string DataDir =
         File.Exists(PortableFlag)
             ? Path.Combine(BaseDir, "focus-desktop-data")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstalledDataDirectoryName);
+#endif
 
     public static readonly string LogsDir = Path.Combine(DataDir, "logs");
     public static readonly string ConfigFile = Path.Combine(DataDir, "config.json");

@@ -13,14 +13,47 @@ namespace focus_desktop;
 
 public partial class App : System.Windows.Application
 {
-    private DesktopSessionLease? _desktopSessionLease;
     private ProfileUsageLease? _profileUsageLease;
+#if !FOCUS_PREVIEW
+    private DesktopSessionLease? _desktopSessionLease;
     private AppOptions _options = null!;
+#endif
     private FocusModeService _focus = null!;
 
     /// <summary>全局焦点模式服务（异常兜底和主窗口都要访问）。</summary>
     internal FocusModeService Focus => _focus;
 
+#if FOCUS_PREVIEW
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        // Preview builds never enter the normal desktop ownership or recovery paths.
+        try
+        {
+            Paths.EnsureDirectories();
+            if (!ProfileUsageLease.TryAcquire(Paths.DataDir, out _profileUsageLease, out var reason))
+                throw new InvalidOperationException(reason);
+#if A2_PREVIEW
+            MainWindow = new PreviewWindow();
+#else
+            if (!AppSettings.Exists())
+            {
+                var study = Path.Combine(Paths.DataDir, "study");
+                Directory.CreateDirectory(study);
+                new AppSettings { Configured = true, StudyFolder = study, ExternalAppsConfirmed = true,
+                    ExternalApps = new() }.Save();
+            }
+            MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService());
+#endif
+            MainWindow.Show();
+        }
+        catch (Exception ex)
+        {
+            WpfMessageBox.Show(ex.Message, "Focus Desk Preview");
+            Shutdown(1);
+        }
+    }
+#else
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -253,6 +286,8 @@ public partial class App : System.Windows.Application
         }
     }
 
+#endif
+
     /// <summary>Public v1 首次配置向导：独立普通窗口（MainWindow 保持隐藏；不保存、不进锁定）。</summary>
     private void ShowSetupWizard(AppSettings draft)
     {
@@ -324,7 +359,9 @@ public partial class App : System.Windows.Application
         }
 
         _profileUsageLease?.Dispose();
+#if !FOCUS_PREVIEW
         _desktopSessionLease?.Dispose();
+#endif
         base.OnExit(e);
     }
 
