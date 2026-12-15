@@ -207,34 +207,107 @@ header {
 #tabs {
   display: flex;
   align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 4px;
   flex: 1;
   min-width: 0;
+  container-type: inline-size;
+}
+.web-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
 }
 .tab {
-  border-radius: 10px;
+  height: 35px;
+  border-radius: 8px;
   gap: 0;
-  padding: 0 3px;
   color: var(--dim);
+  min-width: 0;
+}
+#tabs > .tab {
   flex: none;
 }
-.tab button {
-  padding: 9px 11px;
-  font-size: 13px;
-  max-width: 160px;
+.web-tabs .tab,
+.file-tabs .tab {
+  border: 1px solid var(--line);
+  background: #b6e6ff09;
+  padding: 0 3px;
 }
-.tab button span {
+.web-tabs .tab:hover,
+.file-tabs .tab:hover {
+  background: var(--hover);
+}
+.web-tabs .tab.current,
+.file-tabs .tab.current {
+  background: var(--active);
+  border-color: #63f3d47a;
+}
+.tab button {
+  height: 100%;
+  gap: 6px;
+  padding: 0 7px;
+  font-size: 13px;
+  min-width: 0;
+}
+.web-tabs [data-tab] {
+  flex: 1;
+  justify-content: flex-start;
+  padding: 0 1px;
+  gap: 5px;
+  font-size: 12px;
+}
+.tab button span,
+#apps button span {
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
+}
+.badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font: 700 11px/1 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: #102739;
+}
+.web-tabs .badge {
+  width: 16px;
+  height: 16px;
+  font-size: 10.5px;
+  border-radius: 4px;
+}
+#apps .badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 17px;
+}
+#apps button {
+  min-width: 0;
+}
+.placeholder .badge {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  font-size: 32px;
+}
+.file-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
 }
 .tab button:hover:not(:disabled) {
   background: transparent;
 }
 .tab button.close {
   padding: 4px;
-  margin-right: 4px;
+  height: 22px;
+  flex: none;
   border-radius: 6px;
 }
 .tab button.close:hover {
@@ -598,11 +671,13 @@ main {
 }
 
 #other {
+  flex-direction: column;
   padding: 4vh var(--edge);
   display: flex;
   align-items: stretch;
 }
 #other > .glass {
+  flex: 1;
   width: 100%;
   padding: clamp(15px, 3cqw, 42px);
   overflow: hidden;
@@ -990,53 +1065,71 @@ dialog .choices {
 @media (prefers-reduced-motion: reduce) {
 }
 
-#add {
-  position: sticky;
-  right: 0;
-  background: var(--solid);
-  border-radius: 9px;
+#add[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
-#add:hover {
-  color: var(--accent);
+@container (max-width: 760px) {
+  #tabs > .tab span {
+    display: none;
+  }
 }
-#tabs:not(.overflow) #add {
-  background: transparent;
-}
-#tabs:not(.overflow) #add:hover {
-  background: var(--hover);
+@container (max-width: 550px) {
+  .web-tabs [data-tab] span {
+    display: none;
+  }
+  .web-tabs [data-tab] {
+    justify-content: center;
+  }
 }
 @media (max-width: 1390px) {
-  .tab button {
-    padding: 9px 7px;
-    gap: 6px;
-  }
-  .tab button.close {
-    margin: 0;
-  }
-  .tab {
-    padding: 0 1px;
-  }
-  #tabs {
-    gap: 2px;
-  }
   header {
     gap: 9px;
     padding: 0 12px;
   }
 }
-@media (max-width: 1220px) {
-  .tab button {
-    font-size: 12px;
-  }
-  .tab button:not(.close) svg {
+@media (max-width: 1080px) {
+  .brand strong {
     display: none;
   }
+}
+@media (max-width: 1220px) {
   .brand {
     font-size: 15px;
   }
   .brand img {
     width: 23px;
     height: 23px;
+  }
+}
+@media (max-width: 760px) {
+  header {
+    flex-wrap: wrap;
+    gap: 0;
+    justify-content: space-between;
+  }
+  body {
+    --h: 94px;
+  }
+  #tabs {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 385px) {
+  .web-tabs .tab {
+    padding: 0;
+  }
+  .web-tabs [data-tab] {
+    padding: 0;
+  }
+  .web-tabs .close {
+    width: 15px;
+    padding: 0;
+  }
+  .web-tabs .badge {
+    width: 15px;
+    height: 16px;
   }
 }
 @media (max-width: 960px) {

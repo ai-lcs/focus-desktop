@@ -3,7 +3,6 @@
   const bridge = window.chrome?.webview;
   if (!bridge) return;
   document.body.classList.add('native');
-  $('first').parentElement.hidden = true;
   $('saveStatus').textContent = '照片仅保存在此预览版的本地数据中。';
   let lastState = '';
   function update() {
@@ -11,8 +10,9 @@
     document.body.style.setProperty('--rail', rail ? '88px' : '0px');
     const state = JSON.stringify({
       type: 'bars',
-      tabs,
-      active,
+      tabs: webTabs().map(({ id, name }) => ({ id, name, ...badge(name) })),
+      apps: cfg.apps.map((id) => ({ id, name: software[id], ...badge(software[id]) })),
+      active: activeFile() ? 'files' : active,
       external,
       rail,
       mini: $('mini').hidden ? '' : $('mini').textContent,

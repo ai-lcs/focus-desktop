@@ -26,28 +26,8 @@ const paths = {
   pause: 'M6 5h3v14H6zm9 0h3v14h-3z',
 };
 const logos = {
-  bili: '<g fill="none" stroke="#ff78a5" stroke-width="2.2" stroke-linecap="round"><rect x="2" y="6" width="20" height="15" rx="4"/><path d="M7 2l4 4m6-4-4 4M8 12v3m8-3v3"/></g>',
-  chat:
-    '<g stroke="currentColor" stroke-width="1.35" fill="none" stroke-linejoin="round">' +
-    Array.from(
-      { length: 6 },
-      (_, i) =>
-        '<path transform="rotate(' +
-        60 * i +
-        ' 12 12)" d="M8.8 13.85V6.6a4.9 4.9 0 0 1 9.16-2.2l.35.63M8.8 13.85l3.2 1.85"/>',
-    ).join('') +
-    '</g>',
-  studio:
-    '<path fill="#83b1ff" d="M11 1Q12.8 10.7 21 12Q12.6 13.6 11 23Q9.4 13.5 1 12Q9.4 10.6 11 1"/><path fill="#bf9bff" d="M19 1Q19.6 4.4 23 5Q19.6 5.6 19 9Q18.3 5.6 15 5Q18.3 4.4 19 1"/>',
-  deep: '<path fill="#509bff" d="M22.9 5.8c-1.5-.6-2.5.1-3.1 1.2-.8-.8-2-.8-2.8-.3.4 1.7 1.1 2.7 2.2 3-.8 2-2.4 2.9-4.2 2.2C12.4 11 10.8 6 6.8 6 2.7 6 .2 9.1 1.3 13.2 2.6 18.1 8.8 21.4 14 19c1.8.7 3.1 1 4.7.6l-2.1-2.3c2.5-1.8 3.8-4 4.1-7.3 2-.8 2.5-2.2 2.2-4.2M4 10c3.9-2 5.7 3.5 8.2 5.5-3.8.5-7-2.4-8.2-5.5"/><circle cx="6.4" cy="11" r=".7" fill="#509bff"/>',
-  book: '<g stroke="currentColor" fill="none" stroke-width="1.65"><path d="M2 18a10 10 0 1 1 20 0M5 18a7 7 0 0 1 14 0M8 18a4 4 0 1 1 8 0M11 18a1 1 0 0 1 2 0M2 15h20"/></g>',
   files:
     '<path fill="#ffca62" d="M1 6q0-2 2-2h6l2 2h10q2 0 2 2v10q0 2-2 2H3q-2 0-2-2Z"/><path fill="#fff1bd" d="M3 7.5h18v5H3Z"/><rect x="1" y="9" width="22" height="11" rx="2" fill="#ffb846"/>',
-  vscode:
-    '<path fill="#3caaff" d="M17 1 7 10 3 7 1 9l4 3-4 4 2 2 4-3 10 8 5-2V3zM16 7v10l-7-5Z" fill-rule="evenodd"/>',
-  word: '<rect x="6" y="2" width="16" height="20" fill="#438ffc" rx="2"/><path fill="#265fe0" d="M6 12h16v8H6Z"/><rect x="1" y="6" width="15" height="13" rx="2" fill="#1747a7"/><path d="m4 9 2 7 2.5-6 2.2 6 2-7" stroke="white" fill="none" stroke-width="1.4"/>',
-  codex:
-    '<rect x="1" y="1" width="22" height="22" rx="6" fill="#f1f6ff"/><path d="m6 8 4 4-4 4m6 0h6" stroke="#213048" stroke-width="2" fill="none" stroke-linecap="round"/>',
 };
 function icon(k) {
   return (
@@ -72,9 +52,22 @@ const catalog = {
     chat: 'ChatGPT',
     studio: 'AI Studio',
     deep: 'DeepSeek',
-    book: 'NotebookLM',
+    book: 'Notebook',
   },
   software = { vscode: 'VS Code', codex: 'Codex', word: 'Word' };
+const maxWebTabs = 5;
+const badgeColors = ['#ffb987', '#efb1ff', '#baaeff', '#8de0e4', '#ff9cbd', '#c2e995',
+  '#92c2ff', '#ffd28b', '#86bcff', '#ffa999', '#9baeff', '#78e2cb'];
+function badge(name) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  const letter = name.match(/[\p{L}\p{N}]/u)?.[0] || '•';
+  return { letter: [...letter.toUpperCase()][0], color: badgeColors[hash % badgeColors.length] };
+}
+function mark(name) {
+  const { letter, color } = badge(name);
+  return '<i class="badge" aria-hidden="true" style="background:' + color + '">' + safe(letter) + '</i>';
+}
 let cfg = {
   sites: Object.keys(catalog),
   apps: Object.keys(software),
@@ -240,43 +233,27 @@ function popup(id, b) {
   p.style.left =
     Math.max(8, Math.min(innerWidth - p.offsetWidth - 10, b.getBoundingClientRect().left)) + 'px';
 }
-new ResizeObserver(() => {
-  if ($('tabs').clientWidth)
-    $('tabs').classList.toggle('overflow', $('tabs').scrollWidth > $('tabs').clientWidth);
-}).observe($('tabs'));
+function webTabs() {
+  return tabs.filter((t) => !t.path);
+}
+function tabButton(t) {
+  const selected = !external && (active === t.id || (t.id === 'files' && activeFile()));
+  const graphic = t.path || fixed.includes(t) ? icon(t.key) : mark(t.name);
+  const close = fixed.includes(t) ? '' :
+    '<button class="close" title="关闭 ' + safe(t.name) + '" data-close="' + t.id + '">' + icon('x') + '</button>';
+  return '<div class="tab' + (selected ? ' current' : '') + '"><button title="' + safe(t.name) +
+    '" data-tab="' + t.id + '">' + graphic + '<span>' + safe(t.name) + '</span></button>' + close + '</div>';
+}
+function activeFile() {
+  return tabs.some((t) => t.path && t.id === active);
+}
 function tabBar() {
-  $('tabs').innerHTML =
-    [...fixed, ...tabs]
-      .map(
-        (t, i) =>
-          '<div class="tab ' +
-          (active === t.id && !external ? 'current' : '') +
-          '"><button title="' +
-          safe(t.name) +
-          '" data-tab="' +
-          t.id +
-          '">' +
-          icon(t.key) +
-          '<span>' +
-          safe(t.name) +
-          '</span></button>' +
-          (i < 2
-            ? ''
-            : '<button class="close" title="关闭标签" data-close="' + t.id + '">' + icon('x') + '</button>') +
-          '</div>',
-      )
-      .join('') +
-    '<button class="ico" id="add" title="新建标签页">' +
-    icon('plus') +
-    '</button>';
-  $('tabs').classList.toggle('overflow', $('tabs').scrollWidth > $('tabs').clientWidth);
-  const selected = $('tabs').querySelector('.current');
-  if (selected) {
-    let a = selected.getBoundingClientRect(),
-      box = $('tabs').getBoundingClientRect();
-    if (a.left < box.left) $('tabs').scrollLeft += a.left - box.left;
-    else if (a.right > box.right - 36) $('tabs').scrollLeft += a.right - box.right + 36;
-  }
+  const web = webTabs();
+  const full = web.length >= maxWebTabs;
+  $('tabs').innerHTML = fixed.map(tabButton).join('') +
+    '<div class="web-tabs">' + web.map(tabButton).join('') + '</div>' +
+    '<button class="ico" id="add" aria-disabled="' + full + '" title="' +
+    (full ? '已打开 5 个网页，请先关闭一个' : '新建标签页') + '">' + icon('plus') + '</button>';
   $('back').classList.toggle('current', !external);
   for (let b of $('apps').children) b.classList.toggle('current', external === b.dataset.app);
 }
@@ -295,7 +272,7 @@ function activate(id, app = '') {
       let name = app ? software[app] : tab.name;
       $('other').innerHTML =
         '<div class="glass placeholder">' +
-        icon(app || tab.key) +
+        mark(name) +
         '<h1>' +
         safe(name) +
         '</h1><p>' +
@@ -306,6 +283,11 @@ function activate(id, app = '') {
         '</button></div>';
     } else if (id === 'files') showFiles();
     else preview(tab);
+    if (!app && (id === 'files' || tab?.path)) {
+      const opened = tabs.filter((t) => t.path);
+      if (opened.length) $('other').insertAdjacentHTML('afterbegin',
+        '<div class="file-tabs">' + opened.map(tabButton).join('') + '</div>');
+    }
   }
   drawTimers();
   window.scrollTo(0, 0);
@@ -313,6 +295,7 @@ function activate(id, app = '') {
 function openTab(key, path = '', multi = false) {
   let t = tabs.find((t) => (path ? t.path === path : t.key === key));
   if (!t || multi) {
+    if (!path && webTabs().length >= maxWebTabs) return notice('最多同时打开 5 个网页，请先关闭一个');
     t = { key, id: 't' + ++counter, path, name: path ? path.split('/').pop() : catalog[key] };
     tabs.push(t);
   }
@@ -332,7 +315,7 @@ function showFiles() {
     '"></div><div id="rows"></div></div>';
   $('root').onclick = $('up').onclick = () => {
     folder = query = '';
-    showFiles();
+    activate('files');
   };
   $('search').oninput = (e) => {
     query = e.target.value;
@@ -388,15 +371,15 @@ function desk() {
         '" data-app="' +
         k +
         '">' +
-        icon(k) +
-        safe(software[k]) +
+        mark(software[k]) +
+        '<span>' + safe(software[k]) + '</span>' +
         '</button>',
     )
     .join('');
   $('plusmenu').innerHTML =
     '<small>新建标签页</small>' +
-    cfg.sites.map((k) => '<button data-new="' + k + '">' + icon(k) + safe(catalog[k]) + '</button>').join('');
-  tabs = cfg.sites.map((key) => ({ key, id: 't' + ++counter, name: catalog[key] }));
+    cfg.sites.map((k) => '<button data-new="' + k + '">' + mark(catalog[k]) + safe(catalog[k]) + '</button>').join('');
+  tabs = cfg.sites.slice(0, maxWebTabs).map((key) => ({ key, id: 't' + ++counter, name: catalog[key] }));
   work = cfg.mins[0];
   folder = query = '';
   hard = false;
@@ -416,13 +399,15 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   let d = b.dataset;
   if (b.id === 'add') {
+    if (webTabs().length >= maxWebTabs) return notice('最多同时打开 5 个网页，请先关闭一个');
     if ($('plusmenu').hidden) popup('plusmenu', b);
     else popOff();
   }
   if (d.tab) activate(d.tab);
   if (d.close) {
+    const fallback = activeFile() ? 'files' : 'home';
     tabs = tabs.filter((t) => t.id !== d.close);
-    activate(active === d.close ? 'home' : active, external);
+    activate(active === d.close ? fallback : active, external);
   }
 
   if (d.new) openTab(d.new, '', true);
@@ -430,18 +415,12 @@ document.addEventListener('click', (e) => {
     if (files[d.file]) {
       folder = d.file;
       query = '';
-      showFiles();
+      activate('files');
     } else openTab('file', folder + '/' + d.file);
   }
   if (d.app) activate(active, d.app);
   if (d.return !== undefined) activate(external ? active : 'home');
 });
-$('tabs').onwheel = (e) => {
-  if (e.deltaY && $('tabs').scrollWidth > $('tabs').clientWidth) {
-    e.preventDefault();
-    $('tabs').scrollLeft += e.deltaY;
-  }
-};
 const levels = { volume: 46, sun: 78 };
 let mute = false;
 for (let k of Object.keys(levels))
@@ -710,7 +689,7 @@ $('first').onclick = () => {
               '" class="' +
               (draft[key].includes(k) ? 'current' : '') +
               '">' +
-              icon(k) +
+              mark(group[k]) +
               safe(group[k]) +
               '</button>',
           )
@@ -722,7 +701,7 @@ $('first').onclick = () => {
       '<label>' + label + '<input id="edit' + k + '" value="' + safe(draft[k]) + '"></label>';
     let content = [
       '<p>输入示例目录名称。此预览不会读取本机文件。</p>' + input('folder', '学习文件夹'),
-      '<p>选择常用网站，可添加自定义网站。</p>' +
+      '<p>最多同时打开 5 个网页，其余网站可关闭一个标签后从 ＋ 打开。</p>' +
         choices() +
         '<div class="flex"><input id="custom" maxlength="8" placeholder="网站名"><input id="url" placeholder="网址"><button id="addSite" class="soft">添加</button></div>',
       '<div class="flex">' +
@@ -782,7 +761,7 @@ $('first').onclick = () => {
     if (page === 3) {
       $('appName').oninput = (e) => {
         for (let b of modal.querySelectorAll('[data-opt]'))
-          b.hidden = !b.textContent.toLowerCase().includes(e.target.value.toLowerCase());
+          b.hidden = !software[b.dataset.opt].toLowerCase().includes(e.target.value.toLowerCase());
       };
       $('addApp').onclick = () => {
         let name = $('appName').value.trim();

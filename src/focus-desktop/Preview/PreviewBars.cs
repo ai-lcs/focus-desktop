@@ -1,14 +1,19 @@
-#if A2_PREVIEW
+#if A2_PREVIEW || INTEGRATION
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using Cursors = System.Windows.Input.Cursors;
 using Color = System.Windows.Media.Color;
+#if INTEGRATION
+using static focus_desktop.MainWindow;
+#else
 using static focus_desktop.PreviewWindow;
+#endif
 
 namespace focus_desktop;
 
@@ -21,7 +26,13 @@ internal sealed class PreviewBars
     private static readonly Brush Line = new SolidColorBrush(Color.FromArgb(39, 198, 248, 255));
     private static readonly Brush Hover = new SolidColorBrush(Color.FromArgb(18, 222, 255, 255));
     private readonly Action<string, string> _send;
-    private readonly StackPanel _tabs = Row();
+    private readonly StackPanel _fixed = Row();
+    private readonly UniformGrid _tabs = new() { Rows = 1, Columns = 5 };
+    private readonly StackPanel _appList = new();
+    private readonly Button _add;
+    private readonly TextBlock _brand;
+    private readonly TextBlock _exitLabel;
+    private string? _appState;
     private readonly TextBlock _clock = Label("", 14);
     private readonly TextBlock _timer = Label("", 13);
     private readonly Button _mini;
@@ -32,7 +43,21 @@ internal sealed class PreviewBars
     public Grid Header { get; } = new() { Background = Brushes.Transparent };
     public Grid Sidebar { get; } = new();
 
+#if INTEGRATION
+    public Button AddButton => _add;
+
+    public void UpdateClock(string time, string mini)
+    {
+        _clock.Text = time;
+        _timer.Text = mini;
+        _mini.Visibility = mini.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        FitHeader();
+    }
+
+    public PreviewBars(Action<string, string> send, FrameworkElement controls, FrameworkElement battery)
+#else
     public PreviewBars(Action<string, string> send)
+#endif
     {
         _send = send;
         Header.SetValue(TextElement.ForegroundProperty, Ink);
@@ -49,124 +74,203 @@ internal sealed class PreviewBars
         };
 
         bar.Children.Add(ActionButton(Icon("panel", 19), "切换软件栏", "rail"));
-        var brand = Label("Focus ", 17);
+        var brand = _brand = Label("Focus ", 17);
         brand.FontWeight = FontWeights.Bold;
         brand.Inlines.Add(new Run("Desk") { Foreground = Accent });
-        brand.Margin = new Thickness(10, 0, 0, 0);
+        brand.Margin = new Thickness(8, 0, 0, 0);
         bar.Children.Add(ActionButton(Row(Icon("brand", 27), brand), "返回首页", "tab", "home", 7));
         bar.Children.Add(Divider());
 
         _settings = ActionButton(Icon("settings", 19), "桌面设置", "settings");
         _timer.Foreground = Accent;
         _mini = ActionButton(_timer, "返回计时器", "tab", "home");
+#if !INTEGRATION
         var battery = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse("M2 7H19V17H2ZM22 11V13M5 10H15V14H5ZM5 12H15"),
             Stroke = Ink, StrokeThickness = 1.75, Width = 24, Height = 24,
             VerticalAlignment = VerticalAlignment.Center, ToolTip = "剩余电量（示例）"
         };
-        var exitLabel = Label("退出", 13);
+#endif
+        var exitLabel = _exitLabel = Label("退出", 13);
         exitLabel.Margin = new Thickness(6, 0, 0, 0);
+#if INTEGRATION
+        var system = Row(_mini, _settings, controls, battery, Divider(),
+#else
         var system = Row(_mini, _settings, ActionButton(Icon("volume", 19), "音量", "volume"),
             ActionButton(Icon("sun", 19), "亮度", "sun"), battery, Label("86%", 13), Divider(),
+#endif
             ActionButton(Row(Icon("exit", 16), exitLabel), "退出", "exit"));
-        foreach (FrameworkElement item in system.Children) item.Margin = new Thickness(2, 0, 2, 0);
+        foreach (FrameworkElement item in system.Children) item.Margin = new Thickness(1, 0, 1, 0);
         battery.Margin = new Thickness(10, 0, 3, 0);
         DockPanel.SetDock(system, Dock.Right);
         bar.Children.Add(system);
 
-        var strip = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        var add = ActionButton(Icon("plus", 19), "新建标签页", "add");
-        DockPanel.SetDock(add, Dock.Right);
-        strip.Children.Add(add);
-        var scroll = new ScrollViewer { Content = _tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalContentAlignment = VerticalAlignment.Center };
-        scroll.Resources[SystemParameters.HorizontalScrollBarHeightKey] = 5d;
-        scroll.Resources[SystemParameters.HorizontalScrollBarButtonWidthKey] = 0d;
-        scroll.PreviewMouseWheel += (_, e) =>
-        {
-            scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta);
-            e.Handled = true;
-        };
-        strip.Children.Add(scroll);
-        bar.Children.Add(strip);
+        _add = ActionButton(Icon("plus", 19), "新建标签页", "add");
+        DockPanel.SetDock(_add, Dock.Right);
+        bar.Children.Add(_add);
+        bar.Children.Add(_fixed);
+        bar.Children.Add(_tabs);
+        Header.SizeChanged += (_, _) => FitHeader();
+        _tabs.SizeChanged += (_, _) => FitTitles();
 
         Sidebar.Children.Add(new Border { Background = Line, Width = 1, HorizontalAlignment = HorizontalAlignment.Right });
         var rail = new DockPanel { Margin = new Thickness(8, 17, 9, 12) };
         Sidebar.Children.Add(rail);
-        var prefs = RailButton("settings", "设置", "settings");
+        var prefs = RailButton(Icon("settings", 25), "设置", "settings");
         DockPanel.SetDock(prefs, Dock.Bottom);
         rail.Children.Add(prefs);
         var apps = new StackPanel();
         _clock.FontWeight = FontWeights.SemiBold;
         _clock.Margin = new Thickness(0, 2, 0, 20);
         apps.Children.Add(_clock);
-        _apps[""] = RailButton("home", "桌面", "back");
+        _apps[""] = RailButton(Glyph("home", 25), "桌面", "back");
         apps.Children.Add(_apps[""]);
         apps.Children.Add(new Border { Background = Line, Width = 35, Height = 1, Margin = new Thickness(0, 13, 0, 15) });
-        foreach (var (key, name) in new[] { ("vscode", "VS Code"), ("codex", "Codex"), ("word", "Word") })
-        {
-            var app = RailButton(key, name, "app", key);
-            app.Margin = new Thickness(0, 0, 0, 5);
-            apps.Children.Add(_apps[key] = app);
-        }
+        apps.Children.Add(_appList);
         rail.Children.Add(new ScrollViewer { Content = apps, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
     }
 
     public void Update(JsonElement state)
     {
+#if !INTEGRATION
         _clock.Text = state.GetProperty("time").GetString();
         _timer.Text = state.GetProperty("mini").GetString();
         _mini.Visibility = string.IsNullOrEmpty(_timer.Text) ? Visibility.Collapsed : Visibility.Visible;
+#endif
         var rail = state.GetProperty("rail").GetBoolean();
         Sidebar.Visibility = rail ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+        var apps = state.GetProperty("apps");
+        if (_appState != apps.GetRawText())
+        {
+            _appState = apps.GetRawText();
+            _appList.Children.Clear();
+            var home = _apps[""];
+            _apps.Clear();
+            _apps[""] = home;
+            foreach (var entry in apps.EnumerateArray())
+            {
+                var id = entry.GetProperty("id").GetString()!;
+                var name = entry.GetProperty("name").GetString()!;
+                var app = RailButton(Badge(entry, 28), name, "app", id);
+                app.Margin = new Thickness(0, 0, 0, 5);
+                _appList.Children.Add(_apps[id] = app);
+            }
+            _last = default;
+        }
         var tabs = state.GetProperty("tabs");
         var active = state.GetProperty("active").GetString()!;
         var external = state.GetProperty("external").GetString()!;
         var next = (tabs.GetRawText(), active, external);
-        if (_last == next) return;
+        if (_last == next) { FitHeader(); return; }
         _last = next;
         foreach (var (key, button) in _apps)
         {
             button.Background = key == external ? Selected : Brushes.Transparent;
             button.Foreground = key == external ? Accent : Ink;
         }
+        _fixed.Children.Clear();
         _tabs.Children.Clear();
-        AddTab("home", "首页", "home", false);
-        AddTab("files", "学习文件", "folder", false);
-        foreach (var tab in tabs.EnumerateArray())
-            AddTab(tab.GetProperty("id").GetString()!, tab.GetProperty("name").GetString()!, tab.GetProperty("key").GetString()!, true);
+        AddTab("home", "首页", Glyph("home", 16), false);
+        AddTab("files", "学习文件", Glyph("folder", 16), false);
+        foreach (var tab in tabs.EnumerateArray().Take(_tabs.Columns))
+            AddTab(tab.GetProperty("id").GetString()!, tab.GetProperty("name").GetString()!, Badge(tab, 16), true);
 
-        void AddTab(string id, string name, string key, bool close)
+        bool full = _tabs.Children.Count == _tabs.Columns;
+        _add.Opacity = full ? 0.45 : 1;
+        _add.ToolTip = full ? "已打开 5 个网页，请先关闭一个" : "新建标签页";
+        FitHeader();
+        FitTitles();
+
+        void AddTab(string id, string name, FrameworkElement icon, bool web)
         {
             bool current = active == id && external.Length == 0;
-            var title = Label(name, 13);
-            title.MaxWidth = 120;
+            var title = Label(name, web ? 12 : 13);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             title.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
-            title.Margin = new Thickness(6, 0, 0, 0);
-            var open = ActionButton(Row(Glyph(key, 16), title), name, "tab", id, 6);
+            title.Margin = new Thickness(web ? 5 : 6, 0, 0, 0);
+            var content = new DockPanel { Children = { icon, title } };
+            var open = ActionButton(content, name, "tab", id, web ? 1 : 6);
+#if INTEGRATION
+            AutomationProperties.SetAutomationId(open, "tab_" + id);
+#endif
+            open.MinWidth = web ? 0 : 34;
             open.Foreground = current ? Accent : Dim;
-            var row = Row(open);
-            if (close)
+            var row = new DockPanel();
+            if (web)
             {
                 var remove = ActionButton(Icon("x", 14), "关闭 " + name, "close", id, 4);
                 remove.Height = 22;
+                DockPanel.SetDock(remove, Dock.Right);
                 row.Children.Add(remove);
             }
-            var tab = new Border { Child = row, Height = 37, CornerRadius = new CornerRadius(10),
-                Background = current ? Selected : Brushes.Transparent, Margin = new Thickness(0, 0, 2, 0) };
-            _tabs.Children.Add(tab);
-            if (current) tab.Loaded += (_, _) => tab.BringIntoView();
+            row.Children.Add(open);
+            var tab = new Border
+            {
+                Child = row, Tag = title, Height = 35, CornerRadius = new CornerRadius(8),
+                BorderBrush = current ? new SolidColorBrush(Color.FromArgb(122, 99, 243, 212)) : Line,
+                BorderThickness = new Thickness(web ? 1 : 0),
+                Padding = new Thickness(web ? 3 : 0, 0, web ? 1 : 0, 0),
+                Background = current ? Selected : web ? new SolidColorBrush(Color.FromArgb(9, 182, 230, 255)) : Brushes.Transparent,
+                Margin = new Thickness(1.5, 0, 1.5, 0)
+            };
+            if (web) _tabs.Children.Add(tab);
+            else _fixed.Children.Add(tab);
         }
     }
 
-    private Button RailButton(string icon, string label, string action, string value = "")
+    private void FitHeader()
+    {
+        var width = Header.ActualWidth - (_mini.IsVisible ? 76 : 0) - (_settings.IsVisible ? 38 : 0);
+        _brand.Visibility = width < 1090 ? Visibility.Collapsed : Visibility.Visible;
+        _exitLabel.Visibility = width < 850 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (Border tab in _fixed.Children)
+            ((TextBlock)tab.Tag).Visibility = width < 1195 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void FitTitles()
+    {
+        foreach (Border tab in _tabs.Children)
+            ((TextBlock)tab.Tag).Visibility = _tabs.ActualWidth / _tabs.Columns < 86 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+#if INTEGRATION
+    public FrameworkElement FileButton(string id, string name, bool active)
+    {
+        var title = Label(name, 13);
+        title.MaxWidth = 175;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var open = ActionButton(title, name, "tab", id);
+        open.Foreground = active ? Accent : Dim;
+        AutomationProperties.SetAutomationId(open, "tab_" + id);
+        var row = Row(open);
+        if (id != "files") row.Children.Add(ActionButton(Icon("x", 14), "关闭 " + name, "close", id, 4));
+        return new Border { Child = row, CornerRadius = new CornerRadius(7),
+            Background = active ? Selected : Brushes.Transparent, Margin = new Thickness(2) };
+    }
+#endif
+
+    private static Border Badge(JsonElement entry, double size)
+    {
+        var text = Label(entry.GetProperty("letter").GetString()!, size == 16 ? 10.5 : 17);
+        text.FontWeight = FontWeights.Bold;
+        text.Foreground = new SolidColorBrush(Color.FromRgb(16, 39, 57));
+        return new Border
+        {
+            Width = size, Height = size, Child = text, CornerRadius = new CornerRadius(size * 0.28),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush((Color)System.Windows.Media.ColorConverter.ConvertFromString(entry.GetProperty("color").GetString()!))
+        };
+    }
+
+    private Button RailButton(FrameworkElement icon, string label, string action, string value = "")
     {
         var text = Label(label, 11.5);
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.MaxWidth = 66;
         text.Margin = new Thickness(0, 7, 0, 0);
-        var button = ActionButton(new StackPanel { Children = { Glyph(icon, 25), text } }, label, action, value);
+        var button = ActionButton(new StackPanel { Children = { icon, text } }, label, action, value);
         button.Height = 71;
         return button;
     }
@@ -187,14 +291,13 @@ internal sealed class PreviewBars
     private static FrameworkElement Glyph(string key, double size)
     {
         var image = Icon(key, size);
-        if (key is not ("home" or "folder")) return image;
         var mask = new Border { Width = size, Height = size, OpacityMask = new ImageBrush(image.Source) };
         mask.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Foreground")
             { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         return mask;
     }
 
-    private static Border Divider() => new() { Background = Line, Height = 21, Width = 1, Margin = new Thickness(8, 0, 9, 0) };
+    private static Border Divider() => new() { Background = Line, Height = 21, Width = 1, Margin = new Thickness(6, 0, 6, 0) };
     private static TextBlock Label(string text, double size) => new() { Text = text, FontSize = size,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private static StackPanel Row(params FrameworkElement[] children)
