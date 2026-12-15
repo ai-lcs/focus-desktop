@@ -1,153 +1,147 @@
-using System.IO;
-
 namespace focus_desktop.Services;
 
-/// <summary>
-/// 番茄钟（Focuser pomodoro.rs 状态机模型的 C# 移植，高度自定义）：
-/// - 三阶段循环：专注(work) → 小憩(short break) → 每 N 轮长休(long break)
-/// - 自定义：work/short/long 时长（分钟）+ long 间隔轮数，config.json 可改
-/// - 状态保存在内存 + 持久化到 session（崩溃重启不丢当轮进度：见 Persist/Restore）
-/// - 暂停 = 冻结剩余秒数（paused_remaining_secs 模型），恢复时回拨 start 时间戳
-/// </summary>
+/// <summary>番茄钟状态机。开始时固定本段时长，休眠唤醒只推进一段。</summary>
 public sealed class PomodoroService
 {
-    // ---- 配置（高度自定义） ----
-    public int WorkMinutes { get; set; } = 25;
-    public int ShortBreakMinutes { get; set; } = 5;
-    public int LongBreakMinutes { get; set; } = 15;
-    public int CyclesUntilLong { get; set; } = 4;
+    private readonly Func<TimeSpan> _now;
+    private TimeSpan _deadline;
+    private TimeSpan _pausedRemaining;
+    private bool _preview;
 
-    // ---- 运行状态（Focuser 模型） ----
+    internal PomodoroService(Func<TimeSpan> now) => _now = now;
+
+    public int WorkMinutes { get; private set; } = 25;
+    public int ShortBreakMinutes { get; private set; } = 5;
+    public int LongBreakMinutes { get; private set; } = 15;
+    public int CyclesUntilLong { get; private set; } = 4;
+
     public enum Phase { Idle, Work, ShortBreak, LongBreak }
 
-    public Phase CurrentPhase { get; private set; } = Phase.Idle;
+    public Phase CurrentPhase { get; private set; }
     public int CompletedCycles { get; private set; }
+    public int CurrentPhaseMinutes { get; private set; }
+    public bool IsRunning { get; private set; }
+    public bool HardWanted { get; private set; }
+    public bool HardLocked => HardWanted && CurrentPhase == Phase.Work;
+    public bool BlocksExit => HardLocked && !_preview;
 
-    private DateTime _phaseStart;
-    private TimeSpan? _pausedRemaining;   // 暂停时冻结的剩余时长
-    private bool _running;
-
-    public bool IsRunning => _running;
-    public int CurrentPhaseMinutes => CurrentPhase switch
-    {
-        Phase.Work => WorkMinutes,
-        Phase.ShortBreak => ShortBreakMinutes,
-        Phase.LongBreak => LongBreakMinutes,
-        _ => 0,
-    };
-
-    public event Action? PhaseChanged;
+    public event Action? Changed;
     public event Action? Tick;
-
-    private readonly System.Windows.Threading.DispatcherTimer _timer =
-        new() { Interval = TimeSpan.FromSeconds(1) };
-
-    public PomodoroService()
-    {
-        _timer.Tick += (_, _) => Tick?.Invoke();
-    }
+    public event Action? WorkCompleted;
 
     public void LoadConfig(AppSettings cfg)
     {
-        if (cfg.PomodoroWorkMinutes is int w and > 0 and <= 180) WorkMinutes = w;
+        if (!HardWanted && cfg.PomodoroWorkMinutes is int w and > 0 and <= 180) WorkMinutes = w;
         if (cfg.PomodoroShortBreakMinutes is int s and > 0 and <= 60) ShortBreakMinutes = s;
         if (cfg.PomodoroLongBreakMinutes is int l and > 0 and <= 120) LongBreakMinutes = l;
         if (cfg.PomodoroCyclesUntilLong is int c and > 0 and <= 12) CyclesUntilLong = c;
+        Changed?.Invoke();
     }
 
-    // ---- 控制 ----
+    public void SetPreviewMode(bool preview)
+    {
+        if (_preview == preview || BlocksExit) return;
+        _preview = preview;
+        if (!preview && HardWanted)
+        {
+            HardWanted = false;
+            Reset();
+        }
+    }
+
+    public void SetMode(int minutes)
+    {
+        if (IsRunning || minutes is < 1 or > 180) return;
+        WorkMinutes = minutes;
+        Reset();
+    }
+
+    public void ToggleHardFocus()
+    {
+        if (HardLocked) return;
+        HardWanted = !HardWanted;
+        if (HardWanted) WorkMinutes = 30;
+        Reset();
+    }
 
     public void Start()
     {
-        if (CurrentPhase == Phase.Idle)
-            BeginPhase(Phase.Work);
-        else
-            Resume();
-        _timer.Start();
+        if (CurrentPhase == Phase.Idle) BeginPhase(Phase.Work);
+        else Resume();
     }
 
     public void Pause()
     {
-        if (!_running) return;
+        if (!IsRunning || HardLocked) return;
         _pausedRemaining = Remaining();
-        _running = false;
-        _timer.Stop();
+        if (_pausedRemaining == TimeSpan.Zero) { AdvancePhase(); return; }
+        IsRunning = false;
+        Changed?.Invoke();
     }
 
     public void Resume()
     {
-        if (_running || CurrentPhase == Phase.Idle) return;
-        // 冻结剩余 → 回拨 start：start = now - (duration - remaining)
-        var remain = _pausedRemaining ?? Remaining();
-        _phaseStart = DateTime.Now - (TimeSpan.FromMinutes(CurrentPhaseMinutes) - remain);
-        _pausedRemaining = null;
-        _running = true;
-        _timer.Start();
+        if (IsRunning || CurrentPhase == Phase.Idle) return;
+        _deadline = _now() + _pausedRemaining;
+        IsRunning = true;
+        Changed?.Invoke();
     }
 
     public void Reset()
     {
+        if (HardLocked) return;
         CurrentPhase = Phase.Idle;
-        CompletedCycles = 0;
-        _running = false;
-        _pausedRemaining = null;
-        _timer.Stop();
-        PhaseChanged?.Invoke();
+        CurrentPhaseMinutes = CompletedCycles = 0;
+        IsRunning = false;
+        _pausedRemaining = TimeSpan.Zero;
+        Changed?.Invoke();
     }
 
-    public void Skip() // 跳到下一阶段
+    public void Skip()
     {
-        if (CurrentPhase == Phase.Idle) { BeginPhase(Phase.Work); return; }
-        AdvancePhase();
+        if (!HardLocked) AdvancePhase();
     }
 
-    // ---- 状态查询 ----
-
-    /// <summary>当前阶段剩余时长。</summary>
     public TimeSpan Remaining()
     {
-        if (CurrentPhase == Phase.Idle) return TimeSpan.Zero;
-        if (_pausedRemaining != null) return _pausedRemaining.Value;
-        var elapsed = DateTime.Now - _phaseStart;
-        var total = TimeSpan.FromMinutes(CurrentPhaseMinutes);
-        var remain = total - elapsed;
-        return remain > TimeSpan.Zero ? remain : TimeSpan.Zero;
+        if (!IsRunning) return _pausedRemaining;
+        var remaining = _deadline - _now();
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
-    // ---- 内部 ----
-
-    private void BeginPhase(Phase p)
+    private void BeginPhase(Phase phase)
     {
-        CurrentPhase = p;
-        _phaseStart = DateTime.Now;
-        _pausedRemaining = null;
-        _running = true;
-        PhaseChanged?.Invoke();
+        CurrentPhase = phase;
+        CurrentPhaseMinutes = phase switch
+        {
+            Phase.Work => WorkMinutes,
+            Phase.ShortBreak => ShortBreakMinutes,
+            _ => LongBreakMinutes,
+        };
+        _deadline = _now() + TimeSpan.FromMinutes(CurrentPhaseMinutes);
+        IsRunning = true;
+        if (BlocksExit) HardFocus.Enable(true);
+        Changed?.Invoke();
     }
 
-    /// <summary>每秒 tick 由 UI 调用：检查阶段是否结束。</summary>
     public void OnSecond()
     {
-        if (!_running) return;
-        if (Remaining() <= TimeSpan.Zero)
-            AdvancePhase();
+        if (!IsRunning) return;
+        if (Remaining() == TimeSpan.Zero) AdvancePhase();
+        else Tick?.Invoke();
     }
 
     private void AdvancePhase()
     {
-        switch (CurrentPhase)
+        if (CurrentPhase != Phase.Work)
         {
-            case Phase.Work:
-                CompletedCycles++;
-                if (CompletedCycles % CyclesUntilLong == 0)
-                    BeginPhase(Phase.LongBreak);
-                else
-                    BeginPhase(Phase.ShortBreak);
-                break;
-            case Phase.ShortBreak:
-            case Phase.LongBreak:
-                BeginPhase(Phase.Work);
-                break;
+            BeginPhase(Phase.Work);
+            return;
         }
+        if (BlocksExit) HardFocus.Release();
+        HardWanted = false;
+        CompletedCycles++;
+        BeginPhase(CompletedCycles % CyclesUntilLong == 0 ? Phase.LongBreak : Phase.ShortBreak);
+        WorkCompleted?.Invoke();
     }
 }

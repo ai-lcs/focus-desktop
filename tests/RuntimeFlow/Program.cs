@@ -318,7 +318,8 @@ internal sealed partial class RuntimeApp : System.Windows.Application
                 else if (e.Args.Contains("--observe")) await Task.Delay(60000);
                 var hwnd = new WindowInteropHelper(dock).Handle;
                 Call(main, "ToggleTimer");
-                var phaseStart = Field(main, "_phaseStart");
+                var session = ((PomodoroControl)Field(main, "PomoControl")!).Session;
+                var elapsedBefore = session.FreeElapsed;
                 HardFocus.Enable(true);
                 lastTick = Stopwatch.GetTimestamp();
                 heartbeat.Start();
@@ -406,7 +407,7 @@ internal sealed partial class RuntimeApp : System.Windows.Application
                     }
                 }
                 heartbeat.Stop();
-                if (!(bool)Field(main, "_timerRunning")! || !Equals(phaseStart, Field(main, "_phaseStart")) || !HardFocus.Active)
+                if (!session.FreeRunning || session.FreeElapsed <= elapsedBefore || !HardFocus.Active)
                     throw new Exception("Timer or Hard Focus state changed during switching");
             }
             finally

@@ -41,8 +41,8 @@ public class PomodoroControl : System.Windows.Controls.UserControl
 
     private static readonly int[] Modes = { 15, 25, 30, 45, 60 };
 
-    private readonly PomodoroService _svc = new();
-    private readonly DispatcherTimer _uiTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    public FocusSession Session { get; }
+    private PomodoroService _svc => Session.Pomodoro;
 
     // ---- 圆环 ----
     private readonly Canvas _ringCanvas = new() { Width = 220, Height = 220, ClipToBounds = true };
@@ -63,62 +63,28 @@ public class PomodoroControl : System.Windows.Controls.UserControl
     private Button _btnStart = null!, _btnPause = null!, _btnReset = null!;
     private Button _hardToggle = null!;
     private Border _hardTrack = null!, _hardThumb = null!;
-    private bool _lastFinished; // 完成蜂鸣只响一次
+    public PomodoroControl() : this(new FocusSession()) { }
 
-    /// <summary>用户想要的硬性专注状态（预览模式下 HardFocus.Active 不置位，视觉以此为准）。</summary>
-    private bool _hardWanted;
-    /// <summary>预览模式（硬性专注仅演示不禁真锁）。</summary>
-    private bool _previewMode;
-
-    public PomodoroControl()
+    public PomodoroControl(FocusSession session)
     {
+        Session = session;
         BuildUi();
-        _svc.Tick += OnSvcTick;
-        _svc.PhaseChanged += OnSvcPhaseChanged;
-        _uiTimer.Tick += (_, _) => Redraw();
-        _uiTimer.Start();
-        Redraw();
-    }
-
-    private void OnSvcTick() => Dispatcher.Invoke(() =>
-    {
-        _svc.OnSecond();
-        Redraw();
-    });
-
-    private void OnSvcPhaseChanged() => Dispatcher.Invoke(() =>
-    {
-        // 硬性专注唯一出口：专注段跑完进入休息 → 自动关（用户 2026-08-31 指示）
-        if ((_hardWanted || HardFocus.Active) &&
-            _svc.CurrentPhase is PomodoroService.Phase.ShortBreak or PomodoroService.Phase.LongBreak)
+        _svc.Changed += Redraw;
+        IsVisibleChanged += (_, _) =>
         {
-            _hardWanted = false;
-            HardFocus.Release();
-        }
-        Redraw();
-    });
-
-    public void LoadConfig(AppSettings cfg)
-    {
-        _svc.LoadConfig(cfg);
+            if (IsVisible)
+            {
+                _svc.Tick += Redraw;
+                Redraw();
+            }
+            else _svc.Tick -= Redraw;
+        };
         Redraw();
     }
 
-    public void SetPreviewMode(bool preview)
-    {
-        if (_previewMode == preview) return;
+    public void LoadConfig(AppSettings cfg) => _svc.LoadConfig(cfg);
 
-        // 首次向导预览期间硬性专注只画 UI，不应把状态带入正式运行态。
-        if (!preview && _hardWanted)
-        {
-            HardFocus.Release();
-            _hardWanted = false;
-            _svc.Reset();
-            _lastFinished = false;
-        }
-        _previewMode = preview;
-        Redraw();
-    }
+    public void SetPreviewMode(bool preview) => _svc.SetPreviewMode(preview);
 
     // ---------------- UI 构建 ----------------
 
@@ -328,64 +294,29 @@ public class PomodoroControl : System.Windows.Controls.UserControl
 
     // ---------------- 交互 ----------------
 
-    private void SetMode(int minutes)
-    {
-        if (_svc.IsRunning) return;
-        _svc.WorkMinutes = minutes;
-        _svc.Reset();
-        _lastFinished = false;
-        Redraw();
-    }
-
-    private void Start() { _svc.Start(); Redraw(); }
-
-    /// <summary>硬性专注开关：开始前可开关；开启即拨 30 分钟；工作段进行中不可取消；跑完自动关。</summary>
-    private void ToggleHardFocus()
-    {
-        // 已开启且已开始（Work 进行中）：不可取消
-        if (_hardWanted && _svc.CurrentPhase == PomodoroService.Phase.Work) return;
-        if (_hardWanted)
-        {
-            // 开始前取消：回 Idle、关闭系统锁、时长保持当前值
-            _hardWanted = false;
-            HardFocus.Release();
-            _svc.Reset();
-            Redraw();
-            return;
-        }
-        // 开启：时长拨到 30，不预启动（用户按 开始 才跑）
-        _svc.WorkMinutes = 30;
-        _svc.Reset();
-        _lastFinished = false;
-        _hardWanted = true;
-        HardFocus.Enable(!_previewMode);
-        Redraw();
-    }
-
-    /// <summary>硬性专注工作段进行中：时长选择与重置全部锁定。预览模式同样生效（可见即可感）。</summary>
-    private bool HardLocked => _hardWanted &&
-        _svc.CurrentPhase == PomodoroService.Phase.Work;
+    private void SetMode(int minutes) => _svc.SetMode(minutes);
+    private void Start() => _svc.Start();
+    private void ToggleHardFocus() => _svc.ToggleHardFocus();
+    private void Reset() => _svc.Reset();
 
     private void Pause()
     {
-        if (HardLocked) return;
-        if (_svc.IsRunning) _svc.Pause(); else if (_svc.CurrentPhase != PomodoroService.Phase.Idle) _svc.Resume();
-        Redraw();
+        if (_svc.IsRunning) _svc.Pause();
+        else _svc.Resume();
     }
-
-    private void Reset() { _svc.Reset(); _lastFinished = false; Redraw(); }
 
     // ---------------- 绘制 ----------------
 
     private void Redraw()
     {
-        var remain = _svc.Remaining();
-        _timeText.Text = _svc.CurrentPhase == PomodoroService.Phase.Idle
-            ? FmtDbl(TimeSpan.FromMinutes(_svc.WorkMinutes))
+        var state = Session.Snapshot();
+        var remain = state.Remaining;
+        _timeText.Text = state.Phase == PomodoroService.Phase.Idle
+            ? FmtDbl(TimeSpan.FromMinutes(state.WorkMinutes))
             : FmtDbl(remain);
 
         // 阶段小字（环内、时间下方）
-        _phaseText.Text = _svc.CurrentPhase switch
+        _phaseText.Text = state.Phase switch
         {
             PomodoroService.Phase.Idle => "准备",
             PomodoroService.Phase.Work => "专注",
@@ -395,30 +326,24 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         };
 
         // 按钮状态机：Idle=[开始] Running=[暂停+重置] Paused=[继续+重置]
-        var idle = _svc.CurrentPhase == PomodoroService.Phase.Idle;
-        var running = _svc.IsRunning;
+        var idle = state.Phase == PomodoroService.Phase.Idle;
+        var running = state.IsRunning;
         _btnStart.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         _btnPause.Content = running ? "暂停" : "继续";
         _btnPause.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         _btnReset.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
 
         // 硬性专注：iOS 式开关视觉（开=金轨道+滑块右移）；工作段进行中禁止中断
-        if (_hardWanted)
+        _hardToggle.IsEnabled = _btnPause.IsEnabled = _btnReset.IsEnabled = !state.HardLocked;
+        _btnPause.Opacity = _btnReset.Opacity = state.HardLocked ? 0.45 : 1;
+        if (state.HardWanted)
         {
-            _btnPause.IsEnabled = !HardLocked;
-            _btnPause.Opacity = HardLocked ? 0.45 : 1;
-            _btnReset.IsEnabled = !HardLocked;
-            _btnReset.Opacity = HardLocked ? 0.45 : 1;
             _hardTrack.Background = Gold;
             _hardThumb.HorizontalAlignment = HorizontalAlignment.Right;
             _hardThumb.Margin = new Thickness(0, 0, 2, 0);
         }
         else
         {
-            _btnPause.IsEnabled = true;
-            _btnPause.Opacity = 1;
-            _btnReset.IsEnabled = true;
-            _btnReset.Opacity = 1;
             _hardTrack.Background = new SolidColorBrush(SwmColor.FromRgb(0x3A, 0x3F, 0x46));
             _hardThumb.HorizontalAlignment = HorizontalAlignment.Left;
             _hardThumb.Margin = new Thickness(2, 0, 0, 0);
@@ -426,25 +351,14 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         // 硬性专注工作段进行中：时长选择整组禁点（开始后不可更改）
         foreach (var (_, b) in _modeBtns)
         {
-            b.IsEnabled = !HardLocked;
-            b.Opacity = HardLocked ? 0.45 : 1;
+            b.IsEnabled = !state.HardLocked;
+            b.Opacity = state.HardLocked ? 0.45 : 1;
         }
 
         StyleModeButtons();
         StyleActionButtons();
 
         DrawArc(remain);
-
-        if (_svc.CurrentPhase is PomodoroService.Phase.ShortBreak or PomodoroService.Phase.LongBreak
-            && !_lastFinished && _svc.CompletedCycles > 0)
-        {
-            _lastFinished = true;
-            Beep();
-        }
-        else if (_svc.CurrentPhase == PomodoroService.Phase.Work)
-        {
-            _lastFinished = false;
-        }
     }
 
     /// <summary>分:秒格式化（总分钟不取模——60 分钟显示 60:00 而非 00:00）。
@@ -548,6 +462,33 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         }
         _btnReset.Background = BtnBg;
         _btnReset.Foreground = new SolidColorBrush(SwmColor.FromRgb(0xCF, 0xCF, 0xCF));
+    }
+}
+
+/// <summary>由主窗口持有，切页或视图隐藏不会停止计时或重复注册提醒。</summary>
+internal sealed class FocusClock : IDisposable
+{
+    private readonly FocusSession _session;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    public FocusClock(FocusSession session)
+    {
+        _session = session;
+        _timer.Tick += OnTick;
+        session.Pomodoro.Changed += SyncTimer;
+        session.Pomodoro.WorkCompleted += Beep;
+        SyncTimer();
+    }
+
+    private void OnTick(object? sender, EventArgs e) => _session.Tick();
+    private void SyncTimer() => _timer.IsEnabled = _session.Pomodoro.IsRunning;
+
+    public void Dispose()
+    {
+        _timer.Stop();
+        _timer.Tick -= OnTick;
+        _session.Pomodoro.Changed -= SyncTimer;
+        _session.Pomodoro.WorkCompleted -= Beep;
     }
 
     /// <summary>完成一段专注：蜂鸣一声（桌面版 winsound.Beep(660,400) 移植；线程池+双 try 防无声卡崩溃）。</summary>

@@ -20,14 +20,9 @@ public partial class MainWindow : Window
     private readonly AppOptions _options;
     private readonly FocusModeService _focus;
     private readonly DispatcherTimer _clock = new();
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-
-    // ---- 自由计时器（时间戳 + 冻结剩余，Focuser 模型） ----
-    private DateTime _phaseStart;
-    private TimeSpan _elapsedWhenPaused;
-    private bool _timerRunning;
-
-
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly FocusClock _pomoClock;
+    private FocusSession Session => PomoControl.Session;
 
     // ---- Web 层 ----
     private WebTabService? _web;
@@ -121,18 +116,11 @@ public partial class MainWindow : Window
         PomoControl.SetPreviewMode(options.Preview || options.Dev || _firstRunWizardPending);
         PomoControl.LoadConfig(cfg);
 
+        _pomoClock = new FocusClock(Session);
         _clock.Tick += (_, _) => RefreshClock();
         RefreshClock();
         _clock.Start();
-        // 自由计时器 tick
-        _timer.Tick += (_, _) =>
-        {
-            if (_timerRunning)
-            {
-                var elapsed = _elapsedWhenPaused + (DateTime.Now - _phaseStart);
-                TimerBig.Text = elapsed.ToString(@"hh\:mm\:ss");
-            }
-        };
+        _timer.Tick += (_, _) => RefreshFreeTimer();
 
         Loaded += async (_, _) => await InitAsync();
         Closing += (_, e) =>
@@ -149,6 +137,7 @@ public partial class MainWindow : Window
             _systemControls.Dispose();
             _clock.Stop();
             _timer.Stop();
+            _pomoClock.Dispose();
             WebTabService.TitleChanged -= OnTabTitleChanged;
             WebTabService.Blocked -= OnBlocked;
             _web?.Dispose();
@@ -899,6 +888,7 @@ public partial class MainWindow : Window
     private void ApplyTabVisibility(string id)
     {
         HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Collapsed;
+        RefreshFreeTimer();
         FilesView.Visibility = id == "files" ? Visibility.Visible : Visibility.Collapsed;
         var isWeb = _web != null && _web.Tabs.Any(t => t.Id == id);
         WebHost.Visibility = isWeb ? Visibility.Visible : Visibility.Collapsed;
@@ -942,30 +932,23 @@ public partial class MainWindow : Window
 
     private void ToggleTimer()
     {
-        if (_timerRunning)
-        {
-            _elapsedWhenPaused += DateTime.Now - _phaseStart;
-            _timerRunning = false;
-            TimerBtnToggle.Content = "继续";
-            TimerHint.Text = "已暂停";
-        }
-        else
-        {
-            _phaseStart = DateTime.Now;
-            _timerRunning = true;
-            _timer.Start();
-            TimerBtnToggle.Content = "暂停";
-            TimerHint.Text = "计时中";
-        }
+        Session.ToggleFree();
+        RefreshFreeTimer();
     }
 
     private void ResetTimer()
     {
-        _timerRunning = false;
-        _elapsedWhenPaused = TimeSpan.Zero;
-        TimerBig.Text = "00:00:00";
-        TimerBtnToggle.Content = "开始";
-        TimerHint.Text = "空格 开始/暂停";
+        Session.ResetFree();
+        RefreshFreeTimer();
+    }
+
+    private void RefreshFreeTimer()
+    {
+        _timer.IsEnabled = Session.FreeRunning && HomeView.Visibility == Visibility.Visible;
+        var elapsed = Session.FreeElapsed;
+        TimerBig.Text = $"{(long)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        TimerBtnToggle.Content = Session.FreeRunning ? "暂停" : Session.FreeStarted ? "继续" : "开始";
+        TimerHint.Text = Session.FreeRunning ? "计时中" : Session.FreeStarted ? "已暂停" : "空格 开始/暂停";
     }
 
     // ---------------- 文件浏览 ----------------
