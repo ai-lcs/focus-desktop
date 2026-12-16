@@ -231,7 +231,7 @@ public sealed class ExternalAppWindowService : IDisposable
         get
         {
             var hwnd = GetForegroundWindow();
-#if DESKTOP_ALPHA
+#if INTEGRATION
             lock (_windowStateGate) return _activeOwnerChain.Contains(hwnd) ? _activeEntryId : null;
 #else
             lock (_windowStateGate) return _knownWindows.Contains(hwnd) ? _activeEntryId : null;
@@ -368,9 +368,21 @@ public sealed class ExternalAppWindowService : IDisposable
                 return new ActivationAttempt(false, false, "应用未能完整铺满工作区，请检查窗口大小或权限。");
 #endif
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
+#if INTEGRATION
+            // Request once. Cross-thread activation can complete after the call returns.
+            SetForegroundWindow(hwnd);
+            for (var i = 0; i < 12 && (GetForegroundWindow() != hwnd || IsIconic(hwnd)); i++)
+            {
+                await Task.Delay(25);
+                if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
+            }
+            if (!RecordForegroundWindow(entry, hwnd))
+                return new ActivationAttempt(false, false, "未能确认目标窗口已在 Windows 前台，请再次点击应用入口。");
+#else
             if (!SetForegroundWindow(hwnd) && GetForegroundWindow() != hwnd)
                 return new ActivationAttempt(false, false, "Windows 暂未允许切换到该窗口。请再点击一次应用入口。");
             RecordForegroundWindow(entry, hwnd);
+#endif
 #if DESKTOP_ALPHA
             _selectedWindow = hwnd;
 #endif
@@ -708,20 +720,24 @@ public sealed class ExternalAppWindowService : IDisposable
     private void PublishKnownWindowsLocked() =>
         _keyboard?.ReplaceAllowedExternalWindows(_knownWindows.ToArray());
 
-    private void RecordForegroundWindow(ExternalAppEntry entry, IntPtr hwnd)
+    private bool RecordForegroundWindow(ExternalAppEntry entry, IntPtr hwnd)
     {
         var processCache = new Dictionary<uint, ExternalWindowIdentity>();
         if (!TryGetOwnerChain(hwnd, entry, processCache, out var identities, out var handles)
-            || !MatchesOwnerChain(entry, identities)) return;
+            || !MatchesOwnerChain(entry, identities)) return false;
         lock (_windowStateGate)
         {
-            if (_disposed) return;
+            if (_disposed) return false;
+#if INTEGRATION
+            if (GetForegroundWindow() != hwnd || IsIconic(hwnd)) return false;
+#endif
             _recentWindows[entry.Id] = hwnd;
             foreach (var handle in handles) _knownWindows.Add(handle);
             _activeEntryId = entry.Id;
             _activeOwnerChain = handles.ToHashSet();
             _activeWindowRevision++;
             PublishKnownWindowsLocked();
+            return true;
         }
     }
 

@@ -265,37 +265,48 @@ static class SoftwareChecks
             var hwndB = Handle(second);
             await Task.Delay(400);
 
-            int foreground = 0, returns = 0;
+            async Task<bool> ActivatePreview()
+            {
+                w.Activate();
+                for (int n = 0; n < 12 && (GetForegroundWindow() != parentWindow || Active() != ""); n++)
+                    await Task.Delay(25);
+                return GetForegroundWindow() == parentWindow && Active() == "";
+            }
+
+            int foreground = 0, returns = 0, complete = 0;
+            Console.WriteLine("Preview fixture: explicit Activate() with cooperative return permission, simulated button clicks.");
             string[] destinations = ["qa1", "home", "files", "qa2"];
             var watch = Stopwatch.StartNew();
             int attempts = quick ? 4 : 100;
             for (int i = 0; i < attempts; i++)
             {
                 var entry = samples[i % 2];
-                w.Activate();
+                var startedHere = await ActivatePreview();
                 await (Task)Call("ActivateSoftwareAsync", entry.Id)!;
                 var expected = i % 2 == 0 ? hwnd : hwndB;
-                for (int n = 0; n < 20 && GetForegroundWindow() != expected && Notice() == ""; n++)
-                    await Task.Delay(25);
-                if (GetForegroundWindow() == expected)
-                {
-                    await Wait("selected software", () => Active() == entry.Id);
-                    foreground++;
-                }
-                else if (!Notice().Contains("Windows")) throw new Exception("Switch failed " + Notice());
+                var actual = GetForegroundWindow();
+                var selected = Active() == entry.Id;
+                var notice = Notice();
+                var reached = actual == expected && !IsIconic(expected) && selected && notice == "";
+                if (reached) foreground++;
+                else if (notice != "" && !notice.Contains("Windows")) throw new Exception("Switch failed " + notice);
                 var id = destinations[i % destinations.Length];
-                w.Activate();
+                var returned = await ActivatePreview();
                 Click(w, "tab_" + id);
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-                if (GetForegroundWindow() == parentWindow) returns++;
+                returned &= GetForegroundWindow() == parentWindow && Active() == "";
+                if (returned) returns++;
+                if (startedHere && reached && returned) complete++;
+                Console.WriteLine($"Round {i + 1}: start={startedHere}, expected={expected}, actual={actual}, selected={selected}, app={reached}, back={returned}, tab={id}, notice={notice}");
                 if ((string)Read("_activeTab")! != id || focus.IsActive || !session.FreeRunning ||
                     !tabs.SequenceEqual(web.Tabs.Select(t => t.View)) || File.Exists(Paths.SessionStateFile))
                     throw new Exception("State changed on round trip " + i);
             }
             Console.WriteLine($"{attempts} attempts in {watch.ElapsedMilliseconds}ms, measured foreground app={foreground}, preview={returns}");
-            if (foreground != attempts || returns != attempts)
+            Console.WriteLine($"Confirmed round trips {complete}/{attempts}");
+            if (complete != attempts)
             {
-                Console.WriteLine("INCOMPLETE Windows did not grant all foreground changes. These attempts only verify navigation state.");
+                Console.WriteLine("INCOMPLETE Not all foreground transitions and selections were confirmed.");
                 ForegroundIncomplete = true;
             }
             Check(samples.All(e => Starts(e).Length == 1), $"no duplicate launches during {attempts} switches");

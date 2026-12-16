@@ -55,6 +55,7 @@ class Probe
     {
 
         if (File.Exists(Paths.ConfigFile)) throw new Exception("Use a fresh run folder.");
+        Directory.CreateDirectory(root);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var slowStarted = new TaskCompletionSource();

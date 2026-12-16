@@ -25,10 +25,7 @@ public partial class MainWindow
         .ToDictionary(n => n[3..].Replace('\\', '/'));
     private readonly HomeAppearance _appearance = new();
     private readonly WindowsFormsHost _homeHost = new();
-    private readonly System.Windows.Forms.Panel _homeViewport = new()
-    {
-        BackColor = System.Drawing.Color.FromArgb(8, 28, 45)
-    };
+    private readonly System.Windows.Forms.Panel _homeViewport;
     private readonly TextBlock _homeStatus = new()
     {
         Foreground = Brushes.White, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
@@ -46,7 +43,7 @@ public partial class MainWindow
 #if DESKTOP_ALPHA
         Title = "Focus Desk · 3.0 Alpha";
 #else
-        Title = "Focus Desk · 3.0 集成预览 · 4B-2 无锁";
+        Title = "Focus Desk · 3.0 集成预览 · 5A 无锁";
 #endif
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
@@ -174,7 +171,42 @@ public partial class MainWindow
         _homeView.SetBounds(-inset, 0, size.Width + inset, size.Height);
     }
 
-    private async Task LoadHomeAsync()
+    // Start the controller on the UI thread before WPF constructs the window.
+    // Keep the same native parent through attachment, including on retries.
+    private sealed class HomeBrowser
+    {
+        public readonly WebTabService Web;
+        public readonly System.Windows.Forms.Panel Viewport;
+        public readonly WebView View;
+        public readonly Task<CoreWebView2Environment> Ready;
+
+        public HomeBrowser(WebTabService web, System.Windows.Forms.Panel? viewport = null)
+        {
+            StartupProbe.Mark("config");
+            Web = web;
+            var color = System.Drawing.Color.FromArgb(8, 28, 45);
+            Viewport = viewport ?? new System.Windows.Forms.Panel { BackColor = color };
+            View = new WebView { DefaultBackgroundColor = color, BackColor = color };
+            Ready = InitializeAsync();
+        }
+
+        private async Task<CoreWebView2Environment> InitializeAsync()
+        {
+            Viewport.Controls.Add(View);
+            Viewport.CreateControl();
+            View.CreateControl();
+            StartupProbe.Mark("loaded");
+            var env = await Web.GetEnvironmentAsync();
+            ObjectDisposedException.ThrowIf(View.IsDisposed, View);
+            StartupProbe.Mark("environment");
+            await View.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(12));
+            return env;
+        }
+    }
+
+    private Task LoadHomeAsync() => AttachHomeAsync(null);
+
+    private async Task AttachHomeAsync(HomeBrowser? home)
     {
         if (_closed) return;
         if (_homeView != null || _ready.Task.IsCompleted)
@@ -189,24 +221,17 @@ public partial class MainWindow
         _retry.Visibility = Visibility.Collapsed;
         _homeStatus.Text = "正在载入桌面…";
         ReleaseHomeView();
-        var view = new WebView { DefaultBackgroundColor = System.Drawing.Color.FromArgb(8, 28, 45),
-            BackColor = System.Drawing.Color.FromArgb(8, 28, 45) };
+        home ??= new HomeBrowser(_web!, _homeViewport);
+        var view = home.View;
         _homeView = view;
         try
         {
             _homeHost.Visibility = Visibility.Visible;
             _homeHost.Child ??= _homeViewport;
             FitHomeViewport();
-            _homeViewport.Controls.Add(view);
             view.KeyDown += NavigationWebKeyDown;
-            view.CreateControl();
-            StartupProbe.Mark("loaded");
-            var env = await _web!.GetEnvironmentAsync();
-            if (_homeView != view) return;
-            StartupProbe.Mark("environment");
-            var creation = view.EnsureCoreWebView2Async(env);
             await Task.Yield();
-            await creation.WaitAsync(TimeSpan.FromSeconds(12));
+            var env = await home.Ready;
             if (_homeView != view) return;
             StartupProbe.Mark("controller");
             var core = view.CoreWebView2;
@@ -241,7 +266,7 @@ public partial class MainWindow
                 await Dispatcher.Yield();
                 if (view != _homeView) return;
                 if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    await _web.HandleBrowserExitAsync(env, _hostPanel!);
+                    await home.Web.HandleBrowserExitAsync(env, _hostPanel!);
                 else if (kind is CoreWebView2ProcessFailedKind.RenderProcessExited
                     or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                     HomeFailed("首页进程已停止响应。计时仍由本机继续。");
@@ -371,6 +396,7 @@ public partial class MainWindow
                 StartupProbe.Mark("ready");
                 _ack = id;
                 SyncHome();
+                StartupProbe.Mark("snapshotSent");
                 return;
             }
             if (type == "painted" && !_homeReady && _ack > 0)

@@ -52,6 +52,7 @@ public partial class App : System.Windows.Application
             var web = new WebTabService();
             // LoadHomeAsync observes the same task and presents a native retry on failure.
             web.BeginEnvironmentCreation();
+            StartupProbe.Mark("environmentStarted");
             MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService(), web);
 #else
             MainWindow = new MainWindow(new AppOptions(false, false, false, true), new FocusModeService());

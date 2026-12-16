@@ -19,6 +19,14 @@ internal static class AlphaChecks
     [STAThread]
     static int Main(string[] args)
     {
+        // The test apphost doubles as a short-lived child. Never touch the shell.
+        if (args is ["--watchdog", _, _, var id] && id.StartsWith("test-"))
+        {
+            using var ready = EventWaitHandle.OpenExisting("FocusDesk.Ready." + id);
+            using var finish = EventWaitHandle.OpenExisting("FocusDesk.TestFinish." + id);
+            ready.Set();
+            return finish.WaitOne(TimeSpan.FromSeconds(10)) ? 0 : 1;
+        }
         if (args.Length != 1 || Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "alpha-data")
             || Directory.Exists(Paths.DataDir)) throw new Exception("Use a fresh Alpha test build and evidence directory.");
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -156,16 +164,24 @@ internal static class AlphaChecks
         }
         using var keyboard = new KeyboardGuardService();
         var dock = new DockWindow(main, focus, [], keyboard, false);
+        var navigation = main.MainLayout.Children.Cast<UIElement>().ToArray();
         try
         {
             Check(dock.TryShowDock(false), "show native bars without AppBar");
             await Task.Delay(250);
             Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "empty rail with detached exit");
+            Check(main.MainLayout.ColumnDefinitions[0].ActualWidth == 0 && main.MainLayout.RowDefinitions[0].ActualHeight == 0,
+                "detached navigation leaves no duplicate inset");
             await Capture(System.Windows.Application.Current.Windows.OfType<TopBarWindow>().Single(), "topbar");
             Check(dock.IsVisible && dock.Content is FrameworkElement { IsVisible: true } && main.CanEnterDesktop, "fixed rail keeps exit");
         }
         finally { dock.ReleaseAppBar(); dock.Close(); }
         Check(!main.DesktopNavigationDetached && dock.IsAppBarReleased, "release detached controls");
+        main.UpdateLayout();
+        Check(navigation.All(main.MainLayout.Children.Contains) && main.CanEnterDesktop
+            && Math.Abs(main.MainLayout.ColumnDefinitions[0].ActualWidth - 88) < 1
+            && Math.Abs(main.MainLayout.RowDefinitions[0].ActualHeight - 52) < 1,
+            "empty rail and exit restored after release");
 
         var timer = main.CurrentSession.Pomodoro;
         timer.SetPreviewMode(false);
@@ -204,6 +220,18 @@ internal static class AlphaChecks
         Check(Recover(true, true) && cleaned, "simulated complete recovery");
         Check(!File.Exists(Paths.SessionStateFile) && !FirstRunSetup.IsSetupComplete(), "no real session or setup marker");
         Check(!RecoveryService.MatchesWatchdogParent("bad", 41, 2), "reject watchdog without an owner record");
+        var id = "test-" + Guid.NewGuid().ToString("N");
+        using var finish = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.TestFinish." + id);
+        var appDispatcher = System.Windows.Application.Current.Dispatcher;
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await WatchdogService.LaunchConfirmedAsync(id, () => exited.TrySetResult(appDispatcher.CheckAccess()));
+            finish.Set();
+            Check(await exited.Task.WaitAsync(TimeSpan.FromSeconds(5)) && !WatchdogService.IsRunning,
+                "unexpected watchdog exit delivered on UI thread");
+        }
+        finally { WatchdogService.Stop(); }
         FirstRunSetup.CompleteSetup();
         Check(FirstRunSetup.IsSetupComplete() && AppSettings.LoadOrDefault().IsConfigured(), "successful setup state survives reload");
         FirstRunSetup.ResetCompletion();

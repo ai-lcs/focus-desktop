@@ -30,12 +30,21 @@ public static class WatchdogService
 #if DESKTOP_ALPHA
     internal static bool IsRunning => _watchdog is { HasExited: false };
 
-    internal static async Task LaunchConfirmedAsync(string generation)
+    internal static async Task LaunchConfirmedAsync(string generation, Action unexpectedExit)
     {
         using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.Ready." + generation);
         Launch(generation);
         if (!IsRunning || !await Task.Run(() => ready.WaitOne(TimeSpan.FromSeconds(8))) || !IsRunning)
             throw new InvalidOperationException("恢复进程未能启动，已取消进入专注。");
+
+        // Stop clears ownership first. Ignore a queued exit from a previous session.
+        var watchdog = _watchdog!;
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        watchdog.Exited += (_, _) => dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_watchdog == watchdog) unexpectedExit();
+        }));
+        watchdog.EnableRaisingEvents = true;
     }
 #endif
 

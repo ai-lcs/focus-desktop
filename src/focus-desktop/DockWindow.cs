@@ -380,8 +380,14 @@ internal sealed class DockWindow : Window
     private void OnAppBarLayoutChanged(AppBarLayout? layout)
     {
 #if DESKTOP_ALPHA
-        if (!_changingLayout && !_releasing && _topBar?.Layout is { } top)
-            ApplyLayout(top.WorkArea);
+        if (_changingLayout || _releasing || _topBar?.Layout is not { } top) return;
+        // Shell can notify the top bar before the rail publishes its new DPI-scaled width.
+        if (layout == _appBar.Layout && layout is { } rail && top.WorkArea.Left != rail.ApprovedBounds.Right)
+        {
+            if (!_topBar.AppBar.Reposition()) OnRegistrationLost("Windows 未能同步顶部栏与软件栏的工作区。");
+            return;
+        }
+        ApplyLayout(top.WorkArea);
 #else
         if (layout is { } current)
         {

@@ -81,7 +81,14 @@ public sealed class FocusModeService
             var generation = RecoveryService.MarkActive(originalMonitor);
             _sessionGeneration = generation;
 #if DESKTOP_ALPHA
-            await WatchdogService.LaunchConfirmedAsync(generation);
+            await WatchdogService.LaunchConfirmedAsync(generation, () =>
+            {
+                // Entry checks the process again before committing. After that, fail open.
+                if (!IsActive || _sessionGeneration != generation) return;
+                Recover();
+                _mainWindow!.ReturnToFocusDesk();
+                _mainWindow.ReportFocusRecoveryError("桌面恢复进程意外退出。");
+            });
             if (_sessionGeneration != generation) return;
 #else
             WatchdogService.Launch(generation);

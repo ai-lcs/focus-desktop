@@ -66,8 +66,21 @@ public partial class MainWindow : Window
 
 #if DESKTOP_ALPHA
     public MainWindow(AppOptions options, FocusModeService focus, WebTabService web, AppSettings cfg)
+        : this(options, focus, cfg, new HomeBrowser(web)) { }
 #elif INTEGRATION
     public MainWindow(AppOptions options, FocusModeService focus, WebTabService? web = null)
+        : this(options, focus, PreviewSettings(), new HomeBrowser(web ?? new WebTabService())) { }
+
+    private static AppSettings PreviewSettings()
+    {
+        var cfg = AppSettings.LoadOrDefault(out var status);
+        if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
+            throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
+        return cfg;
+    }
+#endif
+#if INTEGRATION
+    private MainWindow(AppOptions options, FocusModeService focus, AppSettings cfg, HomeBrowser home)
 #else
     public MainWindow(AppOptions options, FocusModeService focus)
 #endif
@@ -75,17 +88,14 @@ public partial class MainWindow : Window
         _options = options;
         _focus = focus;
 #if INTEGRATION
+        StartupProbe.Mark("windowConstructed");
+        _web = home.Web;
+        _homeViewport = home.Viewport;
 #if DESKTOP_ALPHA
         _exitPhrase = cfg.ExitPhrase;
-        web.FrozenSettings = cfg;
-#else
-        var cfg = AppSettings.LoadOrDefault(out var status);
-        if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
-            throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
+        _web.FrozenSettings = cfg;
 #endif
-        StartupProbe.Mark("config");
-        _web = web ?? new WebTabService();
-        _ = LoadHomeAsync();
+        _ = AttachHomeAsync(home);
         StartupProbe.Mark("xamlStart");
 #endif
         InitializeComponent();
