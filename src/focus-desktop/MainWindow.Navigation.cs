@@ -24,6 +24,11 @@ public partial class MainWindow
         Visibility = Visibility.Collapsed
     };
     private bool _railVisible = true;
+#if DESKTOP_ALPHA
+    private bool HomeRailReserved => _desktopDock?.RailReserved ?? _railVisible;
+#else
+    private bool HomeRailReserved => _railVisible;
+#endif
     private readonly Dictionary<string, SiteCatalog.SiteDef> _siteTabs = new();
 
     private void InitSites(AppSettings cfg)
@@ -51,6 +56,15 @@ public partial class MainWindow
         ((StackPanel)power.Parent).Children.Remove(power);
         _bars = new PreviewBars((action, id) =>
         {
+#if DESKTOP_ALPHA
+            if (DesktopNavigationDetached && action is "back" or "tab" or "close" or "add" or "settings" or "exit")
+            {
+                _softwareWindows?.CancelRequests();
+                _activeSoftware = "";
+                ReturnToFocusDesk();
+                DrawNavigation();
+            }
+#endif
             switch (action)
             {
                 case "back": ActivateTab("home"); break;
@@ -79,14 +93,24 @@ public partial class MainWindow
     }
 
     private void RefreshNavigation(string mini) =>
-        _bars.UpdateClock(DateTime.Now.ToString("HH:mm"), _activeTab == "home" ? "" : mini);
+        _bars.UpdateClock(DateTime.Now.ToString("HH:mm"), _activeTab == "home"
+#if DESKTOP_ALPHA
+            && _activeSoftware == ""
+#endif
+            ? "" : mini);
 
     private void ToggleRail()
     {
+#if DESKTOP_ALPHA
+        if (_desktopDock?.RailAnimating == true) return;
+#endif
         _railVisible = !_railVisible;
         _bars.SetRailVisible(_railVisible);
         if (_homeReady) PostHome(new { type = "rail", rail = _railVisible });
         else SyncHome();
+#if DESKTOP_ALPHA
+        _desktopDock?.AnimateRail(_railVisible);
+#endif
     }
 
     private static object Badge(string id, string name)

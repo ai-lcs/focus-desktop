@@ -34,6 +34,25 @@ public partial class MainWindow
 
     private void ManageSoftware()
     {
+#if DESKTOP_ALPHA
+        PostHome(new { type = "error", message = "请退出后使用 --configure 重新选择软件。" });
+    }
+
+    internal void AttachDesktopSoftware(ExternalAppWindowService windows)
+    {
+        _softwareWindows = windows;
+        windows.ForegroundChanged += OnSoftwareForegroundChanged;
+        SetSoftwareNotice("");
+    }
+
+    internal void DetachDesktopSoftware(ExternalAppWindowService windows)
+    {
+        if (!ReferenceEquals(_softwareWindows, windows)) return;
+        ReleaseSoftware();
+        SetSoftwareNotice("");
+        if (!_closed) DrawNavigation();
+    }
+#else
         var settings = AppSettings.LoadOrDefault(out var status);
         if (status != AppSettings.ConfigLoadStatus.Valid || !settings.IsConfigured())
         {
@@ -59,12 +78,17 @@ public partial class MainWindow
         _bars.SetAppIcons(_softwareEntries);
         DrawNavigation();
     }
+#endif
 
     private void ReleaseSoftware()
     {
         if (_softwareWindows == null) return;
         _softwareWindows.ForegroundChanged -= OnSoftwareForegroundChanged;
+#if DESKTOP_ALPHA
+        _softwareWindows.CancelRequests();
+#else
         _softwareWindows.Dispose();
+#endif
         _softwareWindows = null;
         _activeSoftware = "";
     }
@@ -74,8 +98,16 @@ public partial class MainWindow
     private void RefreshSoftwareForeground()
     {
         if (_closed || _softwareWindows == null) return;
+#if DESKTOP_ALPHA
+        if (!_focus.IsActive) return;
+#endif
         var current = _softwareWindows.ForegroundEntryId ?? "";
         if (current == _activeSoftware) return;
+#if DESKTOP_ALPHA
+        // The bars can take focus between mouse-down and the actual navigation action.
+        if (current == "" && Application.Current.Windows.OfType<Window>()
+            .Any(window => window.IsActive && window is TopBarWindow or DockWindow)) return;
+#endif
         _activeSoftware = current;
         if (current != "") SetSoftwareNotice("");
         DrawNavigation();
@@ -93,12 +125,21 @@ public partial class MainWindow
         if (_closed || entry == null) return;
         try
         {
+#if DESKTOP_ALPHA
+            if (!_focus.IsActive || _softwareWindows == null)
+            {
+                SetSoftwareNotice("进入专注模式后才能打开外部软件。");
+                return;
+            }
+            PrepareForExternalWindow();
+#else
             if (_softwareWindows == null)
             {
                 // 无锁预览只监听窗口事件，不设置工作区或安装键盘钩子。
                 _softwareWindows = new ExternalAppWindowService(_softwareEntries, null);
                 _softwareWindows.ForegroundChanged += OnSoftwareForegroundChanged;
             }
+#endif
             var windows = _softwareWindows;
             var intent = windows.BeginIntent(id);
             SetSoftwareNotice("");
@@ -108,15 +149,33 @@ public partial class MainWindow
                 SetSoftwareNotice($"正在打开 {entry.DisplayName}…");
             var result = await activation;
             if (!windows.IsCurrentIntent(intent) || result.Superseded) return;
+#if DESKTOP_ALPHA
+            if (!_focus.IsActive) return;
+            if (!result.Activated && !result.LaunchPending)
+            {
+                windows.CancelRequests();
+                ReturnToFocusDesk();
+            }
+#endif
             RefreshSoftwareForeground();
             if (result.Activated) SetSoftwareNotice("");
+#if DESKTOP_ALPHA
+            else if (result.LaunchPending) SetSoftwareNotice($"{entry.DisplayName} 尚未显示窗口，稍后可再次点击侧栏入口。");
+#else
             else if (result.LaunchPending) SetSoftwareNotice($"{entry.DisplayName} 仍在启动，请稍候或从任务栏切换。");
+#endif
             else SetSoftwareNotice($"{entry.DisplayName} · {result.Error}");
         }
         catch (Exception ex)
         {
             CrashReporter.Write(ex, "software-switch");
+#if DESKTOP_ALPHA
+            if (_closed || !_focus.IsActive) return;
+            ReturnToFocusDesk();
+            SetSoftwareNotice($"无法打开 {entry.DisplayName}，请退出后使用 --configure 检查软件入口。");
+#else
             if (!_closed) SetSoftwareNotice($"无法打开 {entry.DisplayName}，请在设置中检查软件入口。");
+#endif
         }
     }
 }

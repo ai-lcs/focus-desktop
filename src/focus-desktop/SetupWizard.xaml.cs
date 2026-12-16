@@ -27,12 +27,11 @@ public partial class SetupWizard : Window
     public event Action<AppSettings>? Completed;
 
     private readonly AppSettings _draft;      // 内存草稿（AppSettings.LoadOrDefault() 初始化，提交时才落盘）
+#if !DESKTOP_ALPHA
     private readonly MainWindow _main;
     private AppSettings? _previewCfg;         // 瞬态预览态（真预览 F2）：Save 被抑制，改动仅作用内存、预览后即弃
     private readonly Dictionary<string, WpfCheckBox> _presetChecks = new(StringComparer.OrdinalIgnoreCase);
-    private int _step = 1;
     private bool _completed;
-    private (int Work, int Short, int Long, int Cycles) _pomodoro = (25, 5, 15, 4);
     private Window? _returnButton;            // 「预览首页」时左上角的返回向导浮动窗
 
     /// <summary>preset 展示元数据（图标 + 一句话描述）。v1.0.4：notebooklm 补图标（📔）与描述。</summary>
@@ -44,20 +43,37 @@ public partial class SetupWizard : Window
         ["deepseek"] = ("🐋", "深度求索 AI 助手"),
         ["notebooklm"] = ("📔", "谷歌 AI 笔记本"),
     };
+#endif
+    private int _step = 1;
+    private (int Work, int Short, int Long, int Cycles) _pomodoro = (25, 5, 15, 4);
 
+#if DESKTOP_ALPHA
+    public SetupWizard(AppSettings draft, MainWindow? main)
+#else
     public SetupWizard(AppSettings draft, MainWindow main)
+#endif
     {
         _draft = draft;
+#if !DESKTOP_ALPHA
         _main = main;
+#endif
         InitializeComponent();
         ExternalAppsPicker.IsReadyChanged += ready =>
         {
             if (_step == 4) PrimaryButton.IsEnabled = ready;
         };
+#if DESKTOP_ALPHA
+        InitializeDesktopSetup();
+#else
         _ = ExternalAppsPicker.InitializeAsync();
+#endif
         InitDraftValues();
+#if DESKTOP_ALPHA
+        LoadDesktopSites();
+#else
         BuildPresetCards();
         RefreshCustomList();
+#endif
         GoToStep(1);
     }
 
@@ -74,6 +90,11 @@ public partial class SetupWizard : Window
         PomoCyclesBox.Text = (_draft.PomodoroCyclesUntilLong ?? 4).ToString();
     }
 
+    /// <summary>已勾选 preset 的域名全集（白名单+登录域）——供 ParseCustomInput 冲突检查。</summary>
+    private static SiteCatalog.SiteDef? BuiltInSitesPreset(string tabKey) =>
+        SiteCatalog.BuiltInSites.TryGetValue(tabKey, out var def) && def.IsPreset ? def : null;
+
+#if !DESKTOP_ALPHA
     /// <summary>按 SiteCatalog 目录生成 preset 卡片；legacy 配置按旧白名单推导勾选。</summary>
     private void BuildPresetCards()
     {
@@ -96,10 +117,6 @@ public partial class SetupWizard : Window
             PresetPanel.Children.Add(card);
         }
     }
-
-    /// <summary>已勾选 preset 的域名全集（白名单+登录域）——供 ParseCustomInput 冲突检查。</summary>
-    private static SiteCatalog.SiteDef? BuiltInSitesPreset(string tabKey) =>
-        SiteCatalog.BuiltInSites.TryGetValue(tabKey, out var def) && def.IsPreset ? def : null;
 
     private WpfCheckBox MakePresetCard(SiteCatalog.SiteDef def, string icon, string desc)
     {
@@ -239,10 +256,14 @@ public partial class SetupWizard : Window
         }
     }
 
+#endif
     // ---------------- 步骤导航 ----------------
 
     private void GoToStep(int step)
     {
+#if DESKTOP_ALPHA
+        if (step == 4) _ = ExternalAppsPicker.InitializeAsync();
+#endif
         _step = step;
         Step1Panel.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
         Step2Panel.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
@@ -257,6 +278,9 @@ public partial class SetupWizard : Window
         BackButton.IsEnabled = step > 1;
         BackButton.Opacity = step > 1 ? 1.0 : 0.4;
         PrimaryButton.Content = step == 4 ? "完成并开始使用" : "下一步";
+#if DESKTOP_ALPHA
+        if (step == 4) PrimaryButton.Content = "保存设置";
+#endif
         SkipAppsButton.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         PrimaryButton.IsEnabled = step != 4 || ExternalAppsPicker.IsReady;
     }
@@ -315,13 +339,30 @@ public partial class SetupWizard : Window
             ShowError(FolderError, "路径无法解析，请重新选择。");
             return false;
         }
+#if DESKTOP_ALPHA
+        if (!CheckDirectory(folder)) return false;
+#endif
         HideError(FolderError);
         return true;
     }
 
     private bool ValidateStep2()
     {
+#if DESKTOP_ALPHA
+        if (_editing != null || CustomTitleBox.Text.Trim().Length + CustomUrlBox.Text.Trim().Length > 0)
+        {
+            ShowError(SitesError, "请先保存网站，或清空未提交的输入。");
+            return false;
+        }
+        var total = _orderedSites.Count;
+        if (total > 0 && SiteCatalog.ResolveSites(new AppSettings { Sites = _orderedSites }).Count != total)
+        {
+            ShowError(SitesError, "网站列表包含重复或无效的项目，请修改后再继续。");
+            return false;
+        }
+#else
         var total = _presetChecks.Values.Count(c => c.IsChecked == true) + (_draft.Sites?.Count ?? 0);
+#endif
         if (total == 0)
         {
             ShowError(SitesError, "至少保留 1 个站点才能继续。");
@@ -397,7 +438,9 @@ public partial class SetupWizard : Window
 
     private void AddCustomSite_Click(object sender, RoutedEventArgs e)
     {
+#if !DESKTOP_ALPHA
         App.SmokeLog($"wizard add-custom: url=[{CustomUrlBox.Text}] title=[{CustomTitleBox.Text}]");
+#endif
         HideError(CustomError);
         // 简称必填且 ≤8 字符（v1.0.3 用户指示：杜绝「notebooklm.google.com」式超长按钮，保持首页对称）
         var title = CustomTitleBox.Text.Trim();
@@ -411,6 +454,10 @@ public partial class SetupWizard : Window
             ShowError(CustomError, "简称不能超过 8 个字符，请换一个更短的。");
             return;
         }
+#if DESKTOP_ALPHA
+        var others = new AppSettings { Sites = _orderedSites.Where(site => site != _editing).ToList() };
+        var entry = SiteCatalog.ParseCustomInput(CustomUrlBox.Text, title, others);
+#else
         // 已勾选 preset 的域也参与冲突检查（勾选状态是独立 UI 状态，不在 _draft.Sites 里——
         // 不传则 sub.bilibili.com 之类撞勾选 B 站的输入漏检，T6 实测定罪）
         var checkedPresetDomains = _presetChecks
@@ -420,6 +467,7 @@ public partial class SetupWizard : Window
                 .Where(kv => kv.Value.IsChecked == true && BuiltInSitesPreset(kv.Key) != null)
                 .SelectMany(kv => BuiltInSitesPreset(kv.Key)!.LoginDomains));
         var entry = SiteCatalog.ParseCustomInput(CustomUrlBox.Text, CustomTitleBox.Text, _draft, checkedPresetDomains);
+#endif
         App.SmokeLog($"wizard add-custom: parse result = {(entry == null ? "null" : entry.Id)}");
         if (entry == null)
         {
@@ -427,12 +475,16 @@ public partial class SetupWizard : Window
             ShowError(CustomError, "网址无效或与已有站点重复");
             return;
         }
+#if DESKTOP_ALPHA
+        SaveDesktopSite(entry);
+#else
         _draft.Sites ??= new List<SiteCatalog.SiteEntry>();
         _draft.Sites.Add(entry);
         CustomUrlBox.Clear();
         CustomTitleBox.Clear();
         HideError(SitesError);
         RefreshCustomList();
+#endif
     }
 
     // ---------------- 预览首页（无副作用） ----------------
@@ -441,13 +493,18 @@ public partial class SetupWizard : Window
     {
         // 第 3 步直接预览时也要先读取当前输入，避免用户刚改参数却沿用旧草稿值。
         if (_step == 3 && !ValidateStep3()) return;
+#if DESKTOP_ALPHA
+        ShowDesktopPreview();
+#else
         PreviewDraft(); // 真预览（F2）：草稿态复制进瞬态预览态 → MainWindow 实时换肤；不写盘、可回退
         Hide();
         _main.Show();
         _main.Activate();
         ShowReturnButton();
+#endif
     }
 
+#if !DESKTOP_ALPHA
     /// <summary>
     /// 真预览（F2）：把当前向导草稿拷贝成瞬态 AppSettings（IsTransient=true → Save 拒绝落盘），
     /// 调 MainWindow.ApplyConfigPreview 立即换肤首页/番茄钟/文件根。预览期再次点「预览首页」刷新为新草稿态；
@@ -541,6 +598,7 @@ public partial class SetupWizard : Window
         Activate();
     }
 
+#endif
     // ---------------- 完成并开始使用（原子提交） ----------------
 
     private void SkipApps_Click(object sender, RoutedEventArgs e) => CommitAndFinish(skipApps: true);
@@ -555,10 +613,16 @@ public partial class SetupWizard : Window
             return;
         }
 
+#if DESKTOP_ALPHA
+        if (!Directory.Exists(FolderBox.Text.Trim()) && !ValidateStep1()) { GoToStep(1); return; }
+#endif
         var folder = FolderBox.Text.Trim();
         try
         {
             Directory.CreateDirectory(folder); // 提交时创建（默认目录可能不存在）
+#if DESKTOP_ALPHA
+            if (!ValidateStep1()) { GoToStep(1); return; }
+#endif
         }
         catch
         {
@@ -569,7 +633,11 @@ public partial class SetupWizard : Window
 
         var final = new AppSettings
         {
+#if DESKTOP_ALPHA
+            SchemaVersion = Math.Max(2, _draft.SchemaVersion ?? 2),
+#else
             SchemaVersion = 2,
+#endif
             Configured = true,
             StudyFolder = folder,
             ExitPhrase = ExitPhraseBox.Text.Trim(),
@@ -578,11 +646,17 @@ public partial class SetupWizard : Window
             PomodoroShortBreakMinutes = _pomodoro.Short,
             PomodoroLongBreakMinutes = _pomodoro.Long,
             PomodoroCyclesUntilLong = _pomodoro.Cycles,
+#if DESKTOP_ALPHA
+            BackgroundImage = _draft.BackgroundImage,
+            Sites = _orderedSites.ToList(),
+#else
             BackgroundImage = null, // v1.0.2 背景图功能已移除（用户指示）：字段保留兼容旧 config 读取，不再写入
             Sites = new List<SiteCatalog.SiteEntry>(),
+#endif
             ExternalAppsConfirmed = true,
             ExternalApps = skipApps ? new List<ExternalAppEntry>() : ExternalAppsPicker.GetSelectedEntries(),
         };
+#if !DESKTOP_ALPHA
         // 勾选的 preset（只存 id，域名真相在代码）+ 自定义条目（草稿里已含全字段）
         foreach (var id in SiteCatalog.DefaultPresetIds)
         {
@@ -590,7 +664,7 @@ public partial class SetupWizard : Window
                 final.Sites.Add(new SiteCatalog.SiteEntry { Id = id });
         }
         if (_draft.Sites != null) final.Sites.AddRange(_draft.Sites);
-
+#endif
         // 白名单/登录域按最终站点集重算，落盘后运行时（WebTabService/UrlFilter）直接可用
         SiteCatalog.ComputeEffectiveDomains(final, out var wl, out var ld);
         final.Whitelist = wl;
@@ -598,6 +672,9 @@ public partial class SetupWizard : Window
 
         try
         {
+#if DESKTOP_ALPHA
+            if (!_draft.IsConfigured() && !_draft.IsLegacyConfig()) FirstRunSetup.ResetCompletion();
+#endif
             final.Save();               // 外部应用名单与首次配置在同一原子 config.json 替换中提交
         }
         catch (Exception ex)
@@ -609,7 +686,9 @@ public partial class SetupWizard : Window
         }
         // setup_done.flag 留到登录准备完成后由首页「开始专注」写入；
         // configured=true 只表示配置已冻结，重启仍应停留在未锁定的登录引导态。
+#if !DESKTOP_ALPHA
         _completed = true;
+#endif
         Completed?.Invoke(final);
         Close();
     }
@@ -618,10 +697,12 @@ public partial class SetupWizard : Window
     protected override void OnClosed(EventArgs e)
     {
         ExternalAppsPicker.CancelPendingOperations();
+#if !DESKTOP_ALPHA
         if (!_completed)
         {
             try { Application.Current.Shutdown(); } catch { }
         }
+#endif
         base.OnClosed(e);
     }
 

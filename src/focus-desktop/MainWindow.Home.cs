@@ -43,7 +43,11 @@ public partial class MainWindow
 
     private void InitializeHome(AppSettings cfg)
     {
-        Title = "Focus Desk · 3.0 集成预览 · 4B-1 无锁";
+#if DESKTOP_ALPHA
+        Title = "Focus Desk · 3.0 Alpha";
+#else
+        Title = "Focus Desk · 3.0 集成预览 · 4B-2 无锁";
+#endif
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
         _web!.Unresponsive += PromptForReload;
@@ -166,7 +170,7 @@ public partial class MainWindow
     {
         if (_homeView == null || _bars == null || _homeViewport.ClientSize.IsEmpty) return;
         var size = _homeViewport.ClientSize;
-        int inset = _railVisible ? (int)Math.Round(_bars.Sidebar.Width * VisualTreeHelper.GetDpi(_homeHost).DpiScaleX) : 0;
+        int inset = HomeRailReserved ? (int)Math.Round(_bars.Sidebar.Width * VisualTreeHelper.GetDpi(_homeHost).DpiScaleX) : 0;
         _homeView.SetBounds(-inset, 0, size.Width + inset, size.Height);
     }
 
@@ -333,6 +337,9 @@ public partial class MainWindow
             hard = s.HardWanted, locked = s.HardLocked, remaining, duration, work = p.WorkMinutes,
             shortBreak = p.ShortBreakMinutes, longBreak = p.LongBreakMinutes, cycles = p.CyclesUntilLong,
             round = p.CompletedCycles, quote = FocusQuote.Text, goal = _goal, done = _goalDone,
+#if DESKTOP_ALPHA
+            configureOnly = true, preparing = !_focus.IsActive,
+#endif
             appearance = _appearance.Snapshot()
         });
     }
@@ -380,6 +387,9 @@ public partial class MainWindow
             if (!_homeReady || (_activeTab != "home" && type is not ("photoFailed" or "goal" or "appearance"))) return;
             _ack = id;
             var p = Session.Pomodoro;
+#if DESKTOP_ALPHA
+            if (!_focus.IsActive && type?.StartsWith("pomo.", StringComparison.Ordinal) == true) return;
+#endif
             switch (type)
             {
                 case "free.start" when !Session.FreeRunning:
@@ -414,9 +424,13 @@ public partial class MainWindow
                     if (view == _homeView && _activeTab == "home" && IsEnabled) ManageSoftware();
                     break;
                 case "studyFolder":
-                    var study = Path.Combine(Paths.DataDir, "study");
-                    Directory.CreateDirectory(study);
-                    Process.Start(new ProcessStartInfo(study) { UseShellExecute = true });
+#if DESKTOP_ALPHA
+                    PostHome(new { type = "closeSettings" });
+                    ActivateTab("files");
+#else
+                    if (!Directory.Exists(_filesRoot)) throw new DirectoryNotFoundException("学习文件夹不可用。");
+                    Process.Start(new ProcessStartInfo(_filesRoot) { UseShellExecute = true });
+#endif
                     break;
                 default: return;
             }
@@ -428,7 +442,7 @@ public partial class MainWindow
             if (view != _homeView) return;
             CrashReporter.Write(ex, "home-message");
             SyncHome();
-            PostHome(new { type = "error", message = "操作失败，请检查图片格式和预览目录权限后重试。" });
+            PostHome(new { type = "error", message = "操作失败，请检查文件格式和目录权限后重试。" });
         }
     }
 }

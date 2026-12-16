@@ -64,7 +64,9 @@ public partial class MainWindow : Window
         InlineClockRegion.Visibility = Visibility.Visible;
     }
 
-#if INTEGRATION
+#if DESKTOP_ALPHA
+    public MainWindow(AppOptions options, FocusModeService focus, WebTabService web, AppSettings cfg)
+#elif INTEGRATION
     public MainWindow(AppOptions options, FocusModeService focus, WebTabService? web = null)
 #else
     public MainWindow(AppOptions options, FocusModeService focus)
@@ -73,9 +75,14 @@ public partial class MainWindow : Window
         _options = options;
         _focus = focus;
 #if INTEGRATION
+#if DESKTOP_ALPHA
+        _exitPhrase = cfg.ExitPhrase;
+        web.FrozenSettings = cfg;
+#else
         var cfg = AppSettings.LoadOrDefault(out var status);
         if (status != AppSettings.ConfigLoadStatus.Valid || !cfg.IsConfigured())
             throw new InvalidDataException("预览配置无效，已保留原文件。请检查 preview-data/config.json。");
+#endif
         StartupProbe.Mark("config");
         _web = web ?? new WebTabService();
         _ = LoadHomeAsync();
@@ -108,6 +115,10 @@ public partial class MainWindow : Window
         Left = 0;
         Top = 0;
         // 预览/首次配置：普通可切换窗口，方便用户在浏览器中复制网址。
+#if DESKTOP_ALPHA
+        Topmost = false;
+        WindowState = WindowState.Maximized;
+#else
         if (options.Preview || _firstRunWizardPending)
         {
             Topmost = false;
@@ -121,6 +132,7 @@ public partial class MainWindow : Window
             WindowState = WindowState.Maximized;
         }
 
+#endif
         if (options.Dev || options.Preview)
         {
             DevBadge.Visibility = Visibility.Visible;
@@ -131,7 +143,11 @@ public partial class MainWindow : Window
         FocusQuote.Text = cfg.FocusQuote;
 
         // 番茄钟（桌面版设计控件，自带环形进度/模式按钮/蜂鸣）
+#if DESKTOP_ALPHA
+        PomoControl.SetPreviewMode(true);
+#else
         PomoControl.SetPreviewMode(options.Preview || options.Dev || _firstRunWizardPending);
+#endif
         PomoControl.LoadConfig(cfg);
 
         _pomoClock = new FocusClock(Session);
@@ -180,7 +196,9 @@ public partial class MainWindow : Window
         if (!await pending.Task.WaitAsync(TimeSpan.FromSeconds(15)) || pending != _ready || !IsVisible
             || !IsLoaded || !ExitButton.IsEnabled)
             throw new InvalidOperationException("首页或退出入口尚未准备好。");
-#if INTEGRATION
+#if DESKTOP_ALPHA
+        if (!CanEnterDesktop) throw new InvalidOperationException("首页或退出入口尚未就绪。");
+#elif INTEGRATION
         if (!_homeReady || !_bars.Header.IsVisible || !_bars.Header.IsEnabled)
             throw new InvalidOperationException("首页已失去响应。");
 #endif
@@ -314,9 +332,21 @@ public partial class MainWindow : Window
         SetForegroundWindow(new WindowInteropHelper(this).Handle);
     }
 
+#if DESKTOP_ALPHA
+    internal void ReportFocusRecoveryError(string reason)
+    {
+        _focused.Stop();
+        SyncHome();
+        var action = RecoveryService.WasActiveLastTime()
+            ? "恢复尚未确认，请退出后运行「恢复桌面」。" : "已退出专注，请重新启动。";
+        MessageBox.Show($"{reason}\n\n{action}", "Focus Desk 恢复", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+#else
     internal void ReportFocusRecoveryError(string reason) =>
         MessageBox.Show($"{reason}\n\n专注锁定已退出，Focus Desk 已恢复为可操作窗口。",
             "Focus Desk 恢复", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+#endif
 
     /// <summary>
     /// 首配提交后把最终配置应用到当轮 UI（P0 展示层闭环）：MainWindow 在提交前构造，
@@ -1227,6 +1257,14 @@ public partial class MainWindow : Window
 
     private void ExitButton_Click(object sender, RoutedEventArgs e)
     {
+#if DESKTOP_ALPHA
+        if (!_focus.IsActive)
+        {
+            Close();
+            return;
+        }
+        var dlg = new ExitWindow(_exitPhrase, false) { Owner = this };
+#else
         // 预览模式/开发模式：直接退出（给用户调整配置用，无摩擦）
         if (_options.Dev || _options.Preview)
         {
@@ -1237,9 +1275,14 @@ public partial class MainWindow : Window
         // 正式模式：独立置顶窗口验证退出语
         var cfg = AppSettings.LoadOrDefault();
         var dlg = new ExitWindow(cfg.ExitPhrase, _options.Preview || _options.Dev) { Owner = this };
+#endif
         if (dlg.ShowDialog() == true)
         {
             _focus.Exit();
+#if DESKTOP_ALPHA
+            if (RecoveryService.WasActiveLastTime())
+                MessageBox.Show("系统恢复尚未确认，请在退出后运行「恢复桌面」。", "Focus Desk Alpha");
+#endif
             Application.Current.Shutdown();
         }
     }

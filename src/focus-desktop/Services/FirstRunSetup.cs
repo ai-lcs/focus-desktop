@@ -19,6 +19,14 @@ public static class FirstRunSetup
         catch { return true; } // 判定失败按已完成处理（宁可锁也要保证恢复协议在跑）
     }
 
+#if DESKTOP_ALPHA
+    // A fresh configuration must not inherit a marker left by a removed config.
+    internal static void ResetCompletion()
+    {
+        if (File.Exists(SetupFile)) File.Delete(SetupFile);
+    }
+#endif
+
     public static void EnterSetupMode()
     {
         // Setup 模式本质 = 一个标志位，App 层读它决定是否 Enter()

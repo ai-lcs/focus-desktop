@@ -36,7 +36,14 @@
   <PropertyGroup Condition="'$(FocusPreview)' == 'Integration' and '$(StartupProbe)' == 'true'">
     <DefineConstants>$(DefineConstants);STARTUP_PROBE</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(FocusPreview)' == 'Integration'">
+  <PropertyGroup Condition="'$(FocusPreview)' == 'DesktopAlpha'">
+    <DefineConstants>$(DefineConstants);INTEGRATION;DESKTOP_ALPHA</DefineConstants>
+    <Version>3.0.0-alpha</Version>
+    <FileVersion>3.0.0.0</FileVersion>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FocusPreview)' == 'Integration' or '$(FocusPreview)' == 'DesktopAlpha'">
+    <InternalsVisibleTo Include="DesktopAlpha" Condition="'$(FocusPreview)' == 'DesktopAlpha'" />
     <EmbeddedResource Include="Frontend/**/*" Exclude="Frontend/preview/mock.js;Frontend/preview/native.js">
       <LogicalName>ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

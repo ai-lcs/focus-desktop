@@ -33,6 +33,11 @@ internal sealed class PreviewBars
     private readonly Button _add;
     private readonly TextBlock _brand;
     private readonly TextBlock _exitLabel;
+#if DESKTOP_ALPHA
+    private readonly Button _exit;
+    internal bool ExitReady => _exit.IsVisible && _exit.IsEnabled && _exit.IsHitTestVisible
+        && _exit.ActualWidth > 0 && _exit.ActualHeight > 0;
+#endif
     private string? _appState;
     private readonly TextBlock _clock = Label("", 14);
     private readonly TextBlock _timer = Label("", 13);
@@ -109,6 +114,7 @@ internal sealed class PreviewBars
         Header.Children.Add(new Border { Background = Line, Height = 1, VerticalAlignment = VerticalAlignment.Bottom });
         var bar = new DockPanel { Margin = new Thickness(12, 0, 12, 1) };
         Header.Children.Add(bar);
+#if !DESKTOP_ALPHA
         Header.MouseLeftButtonDown += (_, e) =>
         {
             if (Window.GetWindow(Header) is not { } window) return;
@@ -117,6 +123,7 @@ internal sealed class PreviewBars
             else if (e.LeftButton == MouseButtonState.Pressed) window.DragMove();
         };
 
+#endif
         bar.Children.Add(ActionButton(Icon("panel", 19), "切换软件栏", "rail"));
         var brand = _brand = Label("Focus ", 17);
         brand.FontWeight = FontWeights.Bold;
@@ -144,6 +151,9 @@ internal sealed class PreviewBars
 #else
         var system = Row(_mini, _settings, ActionButton(Icon("volume", 19), "音量", "volume"),
             ActionButton(Icon("sun", 19), "亮度", "sun"), battery, Label("86%", 13), Divider(),
+#endif
+#if DESKTOP_ALPHA
+            _exit =
 #endif
             ActionButton(Row(Icon("exit", 16), exitLabel), "退出", "exit"));
         foreach (FrameworkElement item in system.Children) item.Margin = new Thickness(1, 0, 1, 0);
@@ -178,6 +188,9 @@ internal sealed class PreviewBars
 
     public void SetRailVisible(bool rail)
     {
+#if DESKTOP_ALPHA
+        if (Sidebar.Parent is not DockWindow)
+#endif
         Sidebar.Visibility = rail ? Visibility.Visible : Visibility.Collapsed;
         _settings.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
         FitHeader();

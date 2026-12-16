@@ -18,6 +18,9 @@
         UseLayoutRounding="True">
     <Window.Resources>
         <!-- 向导本地资源：必须全部定义在 Window.Resources 内、且在使用之前（XamlParseException 坑） -->
+        <SolidColorBrush x:Key="WzBar" Color="#26292E"/>
+        <SolidColorBrush x:Key="WzButton" Color="#30353D"/>
+        <SolidColorBrush x:Key="WzAccent" Color="#F1C44A"/>
         <SolidColorBrush x:Key="WzText" Color="#F0F4FF"/>
         <SolidColorBrush x:Key="WzMuted" Color="#9AA0A6"/>
         <SolidColorBrush x:Key="WzDanger" Color="#E5534B"/>
@@ -37,9 +40,9 @@
         </LinearGradientBrush>
 
         <Style x:Key="WzTextBox" TargetType="TextBox">
-            <Setter Property="Background" Value="{StaticResource WzInputBg}"/>
+            <Setter Property="Background" Value="{DynamicResource WzInputBg}"/>
             <Setter Property="Foreground" Value="{StaticResource WzText}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource WzCardBorder}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource WzCardBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="10,8"/>
             <Setter Property="FontSize" Value="15"/>
@@ -73,7 +76,7 @@
         </ControlTemplate>
 
         <Style x:Key="WzFooterBtn" TargetType="Button">
-            <Setter Property="Background" Value="#30353D"/>
+            <Setter Property="Background" Value="{DynamicResource WzButton}"/>
             <Setter Property="Foreground" Value="{StaticResource WzText}"/>
             <Setter Property="BorderBrush" Value="#545D6A"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -89,16 +92,16 @@
 
         <!-- 主按钮：低饱和金色底深色字，和深色背景形成清晰但不刺眼的层级。 -->
         <Style x:Key="WzPrimaryBtn" TargetType="Button" BasedOn="{StaticResource WzFooterBtn}">
-            <Setter Property="Background" Value="#F1C44A"/>
+            <Setter Property="Background" Value="{DynamicResource WzAccent}"/>
             <Setter Property="Foreground" Value="#25282D"/>
-            <Setter Property="BorderBrush" Value="#F1C44A"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource WzAccent}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Padding" Value="24,9"/>
             <Setter Property="MinWidth" Value="112"/>
         </Style>
     </Window.Resources>
 
-    <Grid Background="{StaticResource WzBg}">
+    <Grid Background="{DynamicResource WzBg}">
         <Grid.RowDefinitions>
             <RowDefinition Height="64"/>
             <RowDefinition Height="*"/>
@@ -106,15 +109,15 @@
         </Grid.RowDefinitions>
 
         <!-- 顶部：步骤指示（当前步高亮） -->
-        <Border Grid.Row="0" Background="#26292E" BorderBrush="{StaticResource WzCardBorder}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Background="{DynamicResource WzBar}" BorderBrush="{DynamicResource WzCardBorder}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock x:Name="Step1Indicator" Text="1 学习文件夹" FontSize="16" Margin="0,0,10,0" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock Text="·" FontSize="16" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock x:Name="Step2Indicator" Text="2 站点" FontSize="16" Margin="10,0,10,0" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock Text="·" FontSize="16" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock x:Name="Step3Indicator" Text="3 专注" FontSize="16" Margin="10,0,10,0" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock Text="·" FontSize="16" Foreground="{StaticResource WzStepInactive}"/>
-                <TextBlock x:Name="Step4Indicator" Text="4 软件" FontSize="16" Margin="10,0,0,0" Foreground="{StaticResource WzStepInactive}"/>
+                <TextBlock x:Name="Step1Indicator" Text="1 学习文件夹" FontSize="16" Margin="0,0,10,0" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock Text="·" FontSize="16" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock x:Name="Step2Indicator" Text="2 站点" FontSize="16" Margin="10,0,10,0" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock Text="·" FontSize="16" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock x:Name="Step3Indicator" Text="3 专注" FontSize="16" Margin="10,0,10,0" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock Text="·" FontSize="16" Foreground="{DynamicResource WzStepInactive}"/>
+                <TextBlock x:Name="Step4Indicator" Text="4 软件" FontSize="16" Margin="10,0,0,0" Foreground="{DynamicResource WzStepInactive}"/>
             </StackPanel>
         </Border>
 
@@ -126,7 +129,7 @@
                 <StackPanel MaxWidth="780" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock Text="选择学习文件夹" FontSize="26" FontWeight="Bold" Foreground="{StaticResource WzText}" Margin="0,0,0,12"/>
                     <TextBlock Text="这是你的专注学习资料目录，PDF、图片、笔记都会放在这里。推荐保留默认位置，也可以换成你习惯的文件夹。"
-                               FontSize="14" TextWrapping="Wrap" Foreground="{StaticResource WzMuted}" Margin="0,0,0,28"/>
+                               FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,28"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -138,7 +141,9 @@
                         <Button Grid.Column="1" Style="{StaticResource NavBtn}" Content="浏览…" Padding="22,10" AutomationProperties.AutomationId="SetupBrowseButton"
                                 FontSize="14" Margin="12,0,0,0" Click="BrowseFolder_Click" Cursor="Hand"/>
                     </Grid>
-                    <TextBlock x:Name="FolderError" Text="" FontSize="13" Foreground="{StaticResource WzDanger}"
+                    <Button x:Name="OpenFolderButton" Style="{StaticResource WzFooterBtn}" Visibility="Collapsed"
+                            HorizontalAlignment="Left" Margin="0,14,0,0" Content="打开文件夹确认位置"/>
+                    <TextBlock x:Name="FolderError" Text="" FontSize="13" Foreground="{DynamicResource WzDanger}"
                                Margin="0,10,0,0" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
@@ -154,8 +159,8 @@
 
                 <StackPanel Grid.Row="0">
                     <TextBlock Text="选择常用网站" FontSize="26" FontWeight="Bold" Foreground="{StaticResource WzText}" Margin="0,0,0,8"/>
-                    <TextBlock Text="勾选你常用的网站，它们会出现在首页和标签栏。也可以添加自定义网站。"
-                               FontSize="14" TextWrapping="Wrap" Foreground="{StaticResource WzMuted}" Margin="0,0,0,18"/>
+                    <TextBlock x:Name="SiteHint" Text="勾选你常用的网站，它们会出现在首页和标签栏。也可以添加自定义网站。"
+                               FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,18"/>
                 </StackPanel>
 
                 <!-- 预设卡片（代码按 SiteCatalog 生成，勾选框形式）。v1.0.4：五行列固定（SharedSizeGroup 等宽），五张一行 -->
@@ -169,12 +174,12 @@
                     </Grid.ColumnDefinitions>
                 </Grid>
 
-                <TextBlock x:Name="SitesError" Grid.Row="2" Text="" FontSize="13" Foreground="{StaticResource WzDanger}"
+                <TextBlock x:Name="SitesError" Grid.Row="2" Text="" FontSize="13" Foreground="{DynamicResource WzDanger}"
                            Margin="0,8,0,0" HorizontalAlignment="Center" Visibility="Collapsed"/>
 
                 <!-- 自定义网站：添加区 + 已添加列表 -->
-                <Border Grid.Row="3" Background="{StaticResource WzCardBg}" CornerRadius="12"
-                        BorderBrush="{StaticResource WzCardBorder}" BorderThickness="1"
+                <Border Grid.Row="3" Background="{DynamicResource WzCardBg}" CornerRadius="12"
+                        BorderBrush="{DynamicResource WzCardBorder}" BorderThickness="1"
                         Padding="20,16" Margin="0,12,0,0" VerticalAlignment="Top">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -183,8 +188,10 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Text="添加自定义网站" FontSize="15" FontWeight="Bold"
+                        <TextBlock Grid.Row="0" x:Name="SiteHeading" Text="添加自定义网站" FontSize="15" FontWeight="Bold"
                                    Foreground="{StaticResource WzText}" Margin="0,0,0,10"/>
+                        <Button x:Name="CancelEditButton" Grid.Row="0" HorizontalAlignment="Right" Visibility="Collapsed"
+                                Style="{StaticResource WzFooterBtn}" Content="取消编辑" Padding="10,2" MinHeight="26"/>
                         <Grid Grid.Row="1">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="1.4*"/>
@@ -192,22 +199,22 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
-                                <TextBlock Text="网站名（≤8 个字符）" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="2,0,0,4"/>
+                                <TextBlock Text="网站名（≤8 个字符）" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="2,0,0,4"/>
                                 <TextBox x:Name="CustomTitleBox" Style="{StaticResource WzTextBox}" AutomationProperties.AutomationId="SetupCustomTitleInput"
                                          ToolTip="网站名，如 Notion（不超过 8 个字符，必填）"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                <TextBlock Text="网址" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="2,0,0,4"/>
+                                <TextBlock Text="网址" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="2,0,0,4"/>
                                 <TextBox x:Name="CustomUrlBox" Style="{StaticResource WzTextBox}" AutomationProperties.AutomationId="SetupCustomUrlInput"
                                          ToolTip="网址，如 notion.so（必填）"/>
                             </StackPanel>
-                            <Button Grid.Column="2" Style="{StaticResource NavBtn}" Content="添加" Padding="22,10"
+                            <Button Grid.Column="2" Style="{StaticResource NavBtn}" x:Name="AddSiteButton" Content="添加" Padding="22,10"
                                     FontSize="14" Margin="12,18,0,0" Click="AddCustomSite_Click" Cursor="Hand"
                                     AutomationProperties.AutomationId="SetupCustomAddButton"/>
                         </Grid>
-                        <TextBlock x:Name="CustomError" Grid.Row="2" Text="" FontSize="13" AutomationProperties.AutomationId="SetupCustomErrorText" Foreground="{StaticResource WzDanger}"
+                        <TextBlock x:Name="CustomError" Grid.Row="2" Text="" FontSize="13" AutomationProperties.AutomationId="SetupCustomErrorText" Foreground="{DynamicResource WzDanger}"
                                    Margin="0,10,0,0" Visibility="Collapsed"/>
-                        <ScrollViewer Grid.Row="3" MaxHeight="150" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                        <ScrollViewer x:Name="SitesScroll" Grid.Row="3" MaxHeight="150" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
                             <StackPanel x:Name="CustomListPanel" AutomationProperties.AutomationId="SetupCustomList"/>
                         </ScrollViewer>
                     </Grid>
@@ -220,7 +227,7 @@
                     <StackPanel MaxWidth="780" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="专注设置" FontSize="26" FontWeight="Bold" Foreground="{StaticResource WzText}" Margin="0,0,0,8"/>
                         <TextBlock Text="设定你的专注方式，之后也可以随时调整。" FontSize="14"
-                                   Foreground="{StaticResource WzMuted}" Margin="0,0,0,24"/>
+                                   Foreground="{DynamicResource WzMuted}" Margin="0,0,0,24"/>
 
                         <TextBlock Text="专注语" FontSize="14" FontWeight="Bold" Foreground="{StaticResource WzText}" Margin="0,0,0,8"/>
                         <TextBox x:Name="QuoteBox" Style="{StaticResource WzTextBox}" MaxLength="60" AutomationProperties.AutomationId="SetupFocusQuoteInput"/>
@@ -238,24 +245,24 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock Text="工作（分钟）" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="0,0,0,6"/>
+                                <TextBlock Text="工作（分钟）" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,6"/>
                                 <TextBox x:Name="PomoWorkBox" Style="{StaticResource WzTextBox}" Text="25" MaxLength="3" AutomationProperties.AutomationId="SetupPomoWork"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                <TextBlock Text="短休息（分钟）" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="0,0,0,6"/>
+                                <TextBlock Text="短休息（分钟）" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,6"/>
                                 <TextBox x:Name="PomoShortBox" Style="{StaticResource WzTextBox}" Text="5" MaxLength="3" AutomationProperties.AutomationId="SetupPomoShort"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Margin="12,0,0,0">
-                                <TextBlock Text="长休息（分钟）" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="0,0,0,6"/>
+                                <TextBlock Text="长休息（分钟）" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,6"/>
                                 <TextBox x:Name="PomoLongBox" Style="{StaticResource WzTextBox}" Text="15" MaxLength="3" AutomationProperties.AutomationId="SetupPomoLong"/>
                             </StackPanel>
                             <StackPanel Grid.Column="3" Margin="12,0,0,0">
-                                <TextBlock Text="几轮后长休息" FontSize="12" Foreground="{StaticResource WzMuted}" Margin="0,0,0,6"/>
+                                <TextBlock Text="几轮后长休息" FontSize="12" Foreground="{DynamicResource WzMuted}" Margin="0,0,0,6"/>
                                 <TextBox x:Name="PomoCyclesBox" Style="{StaticResource WzTextBox}" Text="4" MaxLength="2" AutomationProperties.AutomationId="SetupPomoCycles"/>
                             </StackPanel>
                         </Grid>
 
-                        <TextBlock x:Name="FocusError" Text="" FontSize="13" Foreground="{StaticResource WzDanger}"
+                        <TextBlock x:Name="FocusError" Text="" FontSize="13" Foreground="{DynamicResource WzDanger}"
                                    Margin="0,14,0,0" Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
@@ -269,12 +276,12 @@
                 </Grid.RowDefinitions>
                 <local:ExternalAppSelectionControl x:Name="ExternalAppsPicker" Grid.Row="0"/>
                 <TextBlock x:Name="ExternalAppsError" Grid.Row="1" Visibility="Collapsed" Margin="0,8,0,0"
-                           FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource WzDanger}"/>
+                           FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource WzDanger}"/>
             </Grid>
         </Grid>
 
         <!-- 底部：导航 -->
-        <Border Grid.Row="2" Background="#26292E" BorderBrush="{StaticResource WzCardBorder}" BorderThickness="0,1,0,0" Padding="28,12">
+        <Border Grid.Row="2" Background="{DynamicResource WzBar}" BorderBrush="{DynamicResource WzCardBorder}" BorderThickness="0,1,0,0" Padding="28,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -291,6 +298,22 @@
                             Margin="12,0,0,0" Click="Primary_Click"/>
                 </StackPanel>
             </Grid>
+        </Border>
+        <Border x:Name="DraftPreview" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource WzBg}"
+                KeyboardNavigation.TabNavigation="Cycle" Padding="42">
+            <DockPanel>
+                <Button x:Name="ReturnButton" DockPanel.Dock="Bottom" Style="{StaticResource WzFooterBtn}"
+                        Content="← 返回设置" HorizontalAlignment="Center" AutomationProperties.AutomationId="SetupBackToWizardButton"/>
+                <TextBlock DockPanel.Dock="Top" Text="FOCUS DESK    /    桌面预览" Foreground="{DynamicResource WzAccent}"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel VerticalAlignment="Center" Margin="12,24">
+                        <TextBlock x:Name="PreviewQuote" FontSize="32" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="PreviewTimer" Foreground="{DynamicResource WzAccent}" FontSize="20" Margin="0,20"/>
+                        <WrapPanel x:Name="PreviewSites"/>
+                        <TextBlock x:Name="PreviewFolder" TextWrapping="Wrap" Margin="0,24,0,0" Foreground="{DynamicResource WzMuted}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
     </Grid>
 </Window>

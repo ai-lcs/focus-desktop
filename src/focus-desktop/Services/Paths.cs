@@ -18,7 +18,9 @@ public static class Paths
     /// <summary>Portable 布局标记文件（zip 发布时放置；Inno 安装包不含）。</summary>
     private static readonly string PortableFlag = Path.Combine(BaseDir, "portable.flag");
 
-#if FOCUS_PREVIEW
+#if DESKTOP_ALPHA
+    public static readonly string DataDir = Path.Combine(BaseDir, "alpha-data");
+#elif FOCUS_PREVIEW
     public static readonly string DataDir = Path.Combine(BaseDir, "preview-data");
 #else
     public static readonly string DataDir =

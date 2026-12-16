@@ -68,7 +68,11 @@ public static class ExternalAppCatalog
             throw new InvalidDataException(validationError);
 
 #if INTEGRATION
+#if DESKTOP_ALPHA
+        const string reselect = "请退出后使用 --configure 重新选择软件。";
+#else
         const string reselect = "请在「设置 → 软件管理」中重新选择。";
+#endif
         if (!string.IsNullOrWhiteSpace(entry.ShortcutPath))
 #else
         const string reselect = "请恢复原入口，或按 README 的重新配置流程更换名单。";

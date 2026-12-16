@@ -32,6 +32,27 @@ public partial class ExitWindow : Window
         _expected = phrase.Trim();
         PhraseText.Text = phrase;
 
+#if DESKTOP_ALPHA
+        FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI");
+        InputMethod.SetIsInputMethodEnabled(InputBox, true);
+        InputBox.TextChanged += (_, _) =>
+        {
+            if (InputBox.IsEnabled) ErrorText.Text = "";
+        };
+        InputBox.AcceptsReturn = phrase.Contains('\n');
+        PhraseScroll.MaxHeight = 68;
+        InputBox.MaxHeight = 56;
+        InputBox.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto;
+        Resources["PanelBrush"] = new System.Windows.Media.LinearGradientBrush(
+            System.Windows.Media.Color.FromRgb(22, 69, 90), System.Windows.Media.Color.FromRgb(7, 19, 32), 55);
+        Resources["BgBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(11, 33, 51));
+        Resources["AccentBrush"] = SessionStatus.Foreground;
+        Resources["BorderBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(53, 85, 104));
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => RefreshSession();
+        Loaded += (_, _) => { RefreshSession(); timer.Start(); };
+        Closed += (_, _) => timer.Stop();
+#endif
         UpdateExitState();
         Closed += (_, _) => HardFocus.Changed -= UpdateExitState;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -54,9 +75,26 @@ public partial class ExitWindow : Window
         };
     }
 
+#if DESKTOP_ALPHA
+    private void RefreshSession()
+    {
+        if (Owner is not MainWindow main) return;
+        SessionStatus.Visibility = Visibility.Visible;
+        var elapsed = main.FocusElapsed;
+        var remaining = main.CurrentSession.Snapshot().Remaining;
+        SessionStatus.Text = HardFocus.BlocksExitInput(_previewMode)
+            ? $"硬性专注    /    剩余 {(int)remaining.TotalMinutes:00}:{remaining.Seconds:00}"
+            : $"本次专注    /    {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+    }
+#endif
+
     private void UpdateExitState()
     {
         var blocked = HardFocus.BlocksExitInput(_previewMode);
+#if DESKTOP_ALPHA
+        ConfirmButton.IsEnabled = !blocked;
+        RefreshSession();
+#endif
         InputBox.IsEnabled = !blocked;
         ErrorText.Text = blocked ? "硬性专注已开启：完成当前专注段后自动解除。" : "";
         if (blocked)
@@ -121,6 +159,9 @@ public partial class ExitWindow : Window
     protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
     {
         base.OnKeyDown(e);
+#if DESKTOP_ALPHA
+        if (e.Handled || e.Key == Key.ImeProcessed) return;
+#endif
         if (e.Key == Key.Escape) { DialogResult = false; e.Handled = true; }
         else if (e.Key == Key.Enter) { TryConfirm(); e.Handled = true; }
     }

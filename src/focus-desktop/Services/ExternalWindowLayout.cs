@@ -13,6 +13,11 @@ internal sealed class ExternalWindowLayout : IDisposable
     private readonly object _captureGate = new();
     private bool _disposed;
 
+#if DESKTOP_ALPHA
+    internal bool CanRefit(IntPtr window) =>
+        _fitted.Contains(window) && GetProp(window, _marker) == new IntPtr(1) && !IsIconic(window);
+#endif
+
     internal bool Capture(IntPtr window)
     {
         lock (_captureGate)

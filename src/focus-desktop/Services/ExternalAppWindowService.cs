@@ -149,6 +149,21 @@ public sealed class ExternalAppWindowService : IDisposable
     private readonly ExternalWindowLayout _layout = new();
     internal DesktopRect? Viewport { get; set; }
 
+#if DESKTOP_ALPHA
+    private IntPtr _selectedWindow;
+
+    internal async Task<bool> UpdateViewportAsync(DesktopRect viewport)
+    {
+        if (_disposed || Viewport == viewport) return true;
+        Viewport = viewport;
+        var selected = _selectedWindow;
+        if (!_layout.CanRefit(selected) || !IsWindowVisible(selected)) return true;
+        var fitted = await _layout.FitAsync(selected, viewport);
+        return fitted || _disposed || Viewport != viewport || selected != _selectedWindow
+            || !_layout.CanRefit(selected) || !IsWindowVisible(selected);
+    }
+#endif
+
     internal void CaptureCurrentPlacements()
     {
         var cache = new Dictionary<uint, ExternalWindowIdentity>();
@@ -216,7 +231,11 @@ public sealed class ExternalAppWindowService : IDisposable
         get
         {
             var hwnd = GetForegroundWindow();
+#if DESKTOP_ALPHA
+            lock (_windowStateGate) return _activeOwnerChain.Contains(hwnd) ? _activeEntryId : null;
+#else
             lock (_windowStateGate) return _knownWindows.Contains(hwnd) ? _activeEntryId : null;
+#endif
         }
     }
 
@@ -282,7 +301,12 @@ public sealed class ExternalAppWindowService : IDisposable
                 while (!launchTask.IsCompleted)
                 {
                     if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
+#if DESKTOP_ALPHA
+                    // Keep fitting late windows while this entry is still selected.
+                    if (observation.Elapsed >= TimeSpan.FromMinutes(2))
+#else
                     if (observation.Elapsed >= TimeSpan.FromSeconds(12))
+#endif
                         return MakeResult(false, false, null, intent) with { LaunchPending = true };
                     await Task.WhenAny(launchTask, Task.Delay(100, _lifetime.Token)).ConfigureAwait(false);
                 }
@@ -326,13 +350,30 @@ public sealed class ExternalAppWindowService : IDisposable
         {
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
             if (!IsWindow(hwnd)) return new ActivationAttempt(false, false, "应用窗口已关闭。可以再次点击重试。");
+#if DESKTOP_ALPHA
+            // FitAsync captures the original minimized placement before requesting restore.
+            if ((Viewport == null || GetWindow(hwnd, GwOwner) != IntPtr.Zero) && IsIconic(hwnd))
+                ShowWindowAsync(hwnd, SwRestore);
+            while (Viewport is { } viewport)
+            {
+                var fitted = await _layout.FitAsync(hwnd, viewport);
+                if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
+                if (Viewport != viewport) continue;
+                if (!fitted) return new ActivationAttempt(false, false, "应用未能完整铺满工作区，请检查窗口大小或权限。");
+                break;
+            }
+#else
             if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SwRestore);
             if (Viewport is { } viewport && !await _layout.FitAsync(hwnd, viewport))
                 return new ActivationAttempt(false, false, "应用未能完整铺满工作区，请检查窗口大小或权限。");
+#endif
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
             if (!SetForegroundWindow(hwnd) && GetForegroundWindow() != hwnd)
                 return new ActivationAttempt(false, false, "Windows 暂未允许切换到该窗口。请再点击一次应用入口。");
             RecordForegroundWindow(entry, hwnd);
+#if DESKTOP_ALPHA
+            _selectedWindow = hwnd;
+#endif
             return new ActivationAttempt(true, false, null);
         }, DispatcherPriority.Input);
 
@@ -345,9 +386,15 @@ public sealed class ExternalAppWindowService : IDisposable
 
     private readonly record struct ActivationAttempt(bool Activated, bool Superseded, string? Error);
 
-    public void CancelRequests() => _intents.Cancel();
+    public void CancelRequests()
+    {
+        _intents.Cancel();
+#if DESKTOP_ALPHA
+        _selectedWindow = IntPtr.Zero;
+#endif
+    }
 
-#if INTEGRATION
+#if INTEGRATION && !DESKTOP_ALPHA
     // 切换软件名单时保留已发出的启动请求，避免慢启动期间重新排序导致重复启动。
     internal void UpdatePreviewEntries(IReadOnlyList<ExternalAppEntry> entries)
     {
@@ -451,6 +498,7 @@ public sealed class ExternalAppWindowService : IDisposable
         var chosen = candidates.First(item => item.Handle == result);
         lock (_windowStateGate)
         {
+            if (_disposed) return IntPtr.Zero;
             foreach (var handle in chosen.Chain) _knownWindows.Add(handle);
             PublishKnownWindowsLocked();
         }
@@ -667,6 +715,7 @@ public sealed class ExternalAppWindowService : IDisposable
             || !MatchesOwnerChain(entry, identities)) return;
         lock (_windowStateGate)
         {
+            if (_disposed) return;
             _recentWindows[entry.Id] = hwnd;
             foreach (var handle in handles) _knownWindows.Add(handle);
             _activeEntryId = entry.Id;

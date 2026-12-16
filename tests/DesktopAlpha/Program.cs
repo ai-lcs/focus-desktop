@@ -1,0 +1,205 @@
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using focus_desktop;
+using focus_desktop.Services;
+using Button = System.Windows.Controls.Button;
+
+internal static class AlphaChecks
+{
+    static void Check(bool ok, string name)
+    {
+        if (!ok) throw new Exception(name);
+        Console.WriteLine("PASS " + name);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length != 1 || Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "alpha-data")
+            || Directory.Exists(Paths.DataDir)) throw new Exception("Use a fresh Alpha test build and evidence directory.");
+        var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var xml = System.Xml.Linq.XDocument.Load(Path.Combine(AppContext.BaseDirectory, "ProductApp.xaml"));
+        System.Xml.Linq.XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var resources = new System.Xml.Linq.XElement(p + "ResourceDictionary",
+            new System.Xml.Linq.XAttribute(System.Xml.Linq.XNamespace.Xmlns + "x", "http://schemas.microsoft.com/winfx/2006/xaml"),
+            xml.Root!.Element(p + "Application.Resources")!.Elements());
+        app.Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(resources.ToString());
+        app.Startup += async (_, _) =>
+        {
+            try { await Run(Path.GetFullPath(args[0])).WaitAsync(TimeSpan.FromSeconds(90)); app.Shutdown(); }
+            catch (Exception ex) { Console.WriteLine(ex); app.Shutdown(1); }
+        };
+        return app.Run();
+    }
+
+    // No focus entry, ownership lease, shell registration, keyboard interception or system cleanup.
+    static async Task Run(string root)
+    {
+        Directory.CreateDirectory(root);
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        async Task Capture(Window window, string name)
+        {
+            await Task.Delay(200);
+            window.UpdateLayout();
+            var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            image.Render(window);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using var file = File.Create(Path.Combine(root, name + ".png"));
+            encoder.Save(file);
+        }
+
+        Check(AppOptions.Parse(["--configure"]).Configure && AppOptions.Parse(["--restore"]).Restore, "separate switches");
+        var wizard = new SetupWizard(new AppSettings { Configured = false }, null);
+        AppSettings? saved = null;
+        wizard.Completed += config => saved = config;
+        wizard.Show();
+        wizard.FolderBox.Text = Paths.DataDir;
+        Click(wizard.PrimaryButton);
+        Check(wizard.FolderError.IsVisible, "reject data folder");
+        wizard.FolderBox.Text = Path.Combine(root, "study");
+        Click(wizard.PrimaryButton);
+        wizard.CustomTitleBox.Text = "学习资料";
+        wizard.CustomUrlBox.Text = "https://example.org/";
+        Click(wizard.AddSiteButton);
+        await Capture(wizard, "sites");
+        Check(wizard.CustomTitleBox.Text == "" && wizard.CustomListPanel.Children.Count > 1, "add website");
+        Button ActionOnSite(int row, string label) =>
+            ((DockPanel)wizard.CustomListPanel.Children[row]).Children.OfType<Button>().Single(b => Equals(b.Content, label));
+        var last = wizard.CustomListPanel.Children.Count - 1;
+        Click(ActionOnSite(last, "编辑"));
+        wizard.CustomTitleBox.Text = "学习资料库";
+        Click(wizard.AddSiteButton);
+        Click(ActionOnSite(last, "上移"));
+        Check(((DockPanel)wizard.CustomListPanel.Children[last - 1]).Children.OfType<TextBlock>()
+            .Single().Text.Contains("学习资料库"), "edit and reorder custom website");
+        Click(ActionOnSite(last - 1, "下移"));
+        Click(wizard.PrimaryButton);
+        wizard.QuoteBox.Text = "一段安静的学习时间";
+        wizard.ExitPhraseBox.Text = "完成学习";
+        Click(wizard.BackButton);
+        Click(wizard.PrimaryButton);
+        Click(wizard.PreviewButton);
+        Check(wizard.DraftPreview.IsVisible && wizard.PreviewQuote.Text.Contains("安静"), "back and preview retain draft");
+        Click(wizard.ReturnButton);
+        Click(wizard.PrimaryButton);
+        await Capture(wizard, "software");
+        Check(wizard.Step4Panel.IsVisible && !AppSettings.Exists(), "four steps before commit");
+        Click(wizard.SkipAppsButton);
+        if (saved == null) throw new Exception(wizard.ExternalAppsError.Text + wizard.FolderError.Text);
+        Check(saved.ExternalAppsConfirmed == true && saved.ExternalApps?.Count == 0 && !FirstRunSetup.IsSetupComplete(),
+            "empty software committed without focus marker");
+        var cfg = AppSettings.LoadOrDefault(out var status);
+        Check(status == AppSettings.ConfigLoadStatus.Valid && cfg.FocusQuote == wizard.QuoteBox.Text
+            && cfg.Sites?.Last().Title == "学习资料库", "reload settings");
+        var bytes = File.ReadAllBytes(Paths.ConfigFile);
+        var edit = new SetupWizard(cfg, null);
+        edit.Show();
+        edit.QuoteBox.Text = "取消此修改";
+        edit.Close();
+        Check(File.ReadAllBytes(Paths.ConfigFile).SequenceEqual(bytes), "cancel preserves config bytes");
+        edit = new SetupWizard(cfg, null);
+        edit.Show();
+        Click(edit.PrimaryButton);
+        Click(edit.PrimaryButton);
+        edit.QuoteBox.Text = "潮汐之间，专心学习";
+        Click(edit.PrimaryButton);
+        Click(edit.SkipAppsButton);
+        cfg = AppSettings.LoadOrDefault();
+        Check(cfg.FocusQuote == "潮汐之间，专心学习" && cfg.Sites?.Last().Title == "学习资料库", "reconfigure existing profile");
+
+        var focus = new FocusModeService();
+        var web = new WebTabService();
+        var main = new MainWindow(AppOptions.Parse([]), focus, web, cfg);
+        main.WindowState = WindowState.Normal;
+        main.Width = 1200;
+        main.Height = 720;
+        main.ConfigureDock(cfg, false);
+        main.Show();
+        await main.PrepareDesktopAsync(false);
+        int calls = 0;
+        await main.EnterWhenReadyAsync(() => { calls++; return Task.CompletedTask; });
+        var header = main.MainLayout.Children.OfType<Grid>().First(g => Grid.GetRow(g) == 0 && g.IsVisible);
+        header.IsEnabled = false;
+        try { await main.EnterWhenReadyAsync(() => { calls++; return Task.CompletedTask; }); }
+        catch (InvalidOperationException) { }
+        Check(calls == 1 && !main.CanEnterDesktop, "disabled native exit blocks entry");
+        header.IsEnabled = true;
+        Check(calls == 1 && main.CanEnterDesktop && !focus.IsActive && web.Tabs.Count <= 5, "unlocked login and native exit ready");
+        var home = (Microsoft.Web.WebView2.WinForms.WebView2)typeof(MainWindow).GetField("_homeView", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(main)!;
+        Check(await home.ExecuteScriptAsync("document.getElementById('softwareManager').disabled") == "true", "software settings frozen");
+        int resized = 0;
+        home.SizeChanged += (_, _) => resized++;
+        for (int i = 0; i < 4; i++)
+        {
+            typeof(MainWindow).GetMethod("ToggleRail", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, null);
+            await Task.Delay(240);
+        }
+        Check(resized == 0, "four rail toggles keep browser size");
+        using var keyboard = new KeyboardGuardService();
+        var dock = new DockWindow(main, focus, [], keyboard, false);
+        try
+        {
+            Check(dock.TryShowDock(false), "show native bars without AppBar");
+            await Task.Delay(250);
+            Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "empty rail with detached exit");
+            await Capture(System.Windows.Application.Current.Windows.OfType<TopBarWindow>().Single(), "topbar");
+            dock.AnimateRail(false);
+            await Task.Delay(500);
+            Check(!dock.RailReserved && main.CanEnterDesktop, "collapsed rail keeps exit");
+            dock.AnimateRail(true);
+            await Task.Delay(500);
+            Check(dock.RailReserved && main.CanEnterDesktop, "expanded rail keeps exit");
+        }
+        finally { dock.ReleaseAppBar(); dock.Close(); }
+        Check(!main.DesktopNavigationDetached && dock.IsAppBarReleased, "release detached controls");
+
+        var timer = main.CurrentSession.Pomodoro;
+        timer.SetPreviewMode(false);
+        timer.ToggleHardFocus();
+        timer.Start();
+        var dialog = new ExitWindow(cfg.ExitPhrase) { Owner = main };
+        Exception? failure = null;
+        dialog.Loaded += async (_, _) =>
+        {
+            try
+            {
+                await Capture(dialog, "hard-focus");
+                Check(timer.BlocksExit && !dialog.InputBox.IsEnabled && !dialog.ConfirmButton.IsEnabled, "hard focus blocks confirmation");
+                typeof(PomodoroService).GetField("_deadline", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timer, TimeSpan.Zero);
+                timer.OnSecond();
+                Check(!timer.BlocksExit && dialog.InputBox.IsEnabled, "simulated work deadline releases exit");
+                dialog.InputBox.Text = "错误";
+                Click(dialog.ConfirmButton);
+                Check(dialog.ErrorText.Text.Contains("不一致"), "reject wrong phrase");
+                dialog.InputBox.Text = cfg.ExitPhrase;
+                await Capture(dialog, "exit");
+                Click(dialog.ConfirmButton);
+            }
+            catch (Exception ex) { failure = ex; dialog.Close(); }
+        };
+        bool? result = dialog.ShowDialog();
+        if (failure != null) throw failure;
+        Check(result == true, "accept Chinese phrase");
+        main.Close();
+
+        var owner = new RecoverySessionSnapshot(true, "session", 41, 2);
+        bool cleaned = false;
+        bool Recover(bool taskbar, bool bars) => DesktopSessionRecoveryProtocol.TryRunWatchdogRecovery(
+            () => owner, "session", 41, 2, (_, _) => true, () => taskbar, _ => bars, _ => cleaned = true);
+        Check(!Recover(false, true) && !Recover(true, false) && !cleaned, "simulated failures retain marker");
+        Check(Recover(true, true) && cleaned, "simulated complete recovery");
+        Check(!File.Exists(Paths.SessionStateFile) && !FirstRunSetup.IsSetupComplete(), "no real session or setup marker");
+        Check(!RecoveryService.MatchesWatchdogParent("bad", 41, 2), "reject watchdog without an owner record");
+        FirstRunSetup.CompleteSetup();
+        Check(FirstRunSetup.IsSetupComplete() && AppSettings.LoadOrDefault().IsConfigured(), "successful setup state survives reload");
+        FirstRunSetup.ResetCompletion();
+        File.WriteAllText(Paths.ConfigFile, "{");
+        AppSettings.LoadOrDefault(out status);
+        Check(status == AppSettings.ConfigLoadStatus.Corrupt && File.ReadAllText(Paths.ConfigFile) == "{", "preserve corrupt file");
+    }
+}

@@ -70,6 +70,16 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         _options = AppOptions.Parse(e.Args);
+#if DESKTOP_ALPHA
+        // Unknown switches must never fall through to an automatic desktop session.
+        if (e.Args.Length != 0 && !(e.Args.Length == 1 && (_options.Restore || _options.Configure))
+            && e.Args[0] != "--watchdog")
+        {
+            WpfMessageBox.Show("请使用 --configure 修改配置，或用 --restore 恢复桌面。", "Focus Desk Alpha");
+            Shutdown(2);
+            return;
+        }
+#endif
 
         // This check runs as the original interactive user, rather than the elevated installer account.
         if (e.Args.Contains("--first-run-if-needed", StringComparer.OrdinalIgnoreCase)
@@ -191,6 +201,14 @@ public partial class App : System.Windows.Application
             return;
         }
 
+#if DESKTOP_ALPHA
+        if (_options.Configure && RecoveryService.WasActiveLastTime())
+        {
+            WpfMessageBox.Show("上次专注尚未恢复。请先运行「恢复桌面」，然后再打开配置。", "Focus Desk Alpha");
+            Shutdown(1);
+            return;
+        }
+#endif
         _focus = new FocusModeService();
 
         // 自愈：上次非正常退出（脏标志残留）→ 先恢复系统状态再继续启动
@@ -228,6 +246,46 @@ public partial class App : System.Windows.Application
             Shutdown();
             return;
         }
+#if DESKTOP_ALPHA
+        try
+        {
+            Paths.EnsureDirectories();
+            if (configStatus == AppSettings.ConfigLoadStatus.Missing) settings.Configured = false;
+            var needsSetup = !settings.IsConfigured() && !settings.IsLegacyConfig();
+            if (_options.Configure || needsSetup || settings.ExternalAppsConfirmed != true)
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var wizard = new SetupWizard(settings, null);
+                AppSettings? saved = null;
+                wizard.Completed += config => saved = config;
+                wizard.ShowDialog();
+                if (saved == null || _options.Configure)
+                {
+                    Shutdown();
+                    return;
+                }
+                settings = saved;
+            }
+            if (string.IsNullOrWhiteSpace(settings.ExitPhrase) || !Path.IsPathFullyQualified(settings.StudyFolder)
+                || SiteCatalog.ResolveSites(settings).Count == 0)
+                throw new InvalidDataException("请先用「修改配置」检查退出短语、学习文件夹和网站。");
+            var web = new WebTabService();
+            web.BeginEnvironmentCreation();
+            var main = new MainWindow(_options, _focus, web, settings);
+            MainWindow = main;
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            main.ConfigureDock(settings, true);
+            main.Show();
+            await main.PrepareDesktopAsync(!needsSetup && FirstRunSetup.IsSetupComplete());
+        }
+        catch (Exception ex)
+        {
+            CrashReporter.Write(ex, "alpha-startup");
+            if (_focus.HasRecoveryResponsibility) _focus.Recover();
+            WpfMessageBox.Show(ex.Message, "Focus Desk Alpha 启动失败");
+            Shutdown(1);
+        }
+#else
         else if (configStatus == AppSettings.ConfigLoadStatus.Missing)
         {
             settings.Configured = false;
@@ -296,6 +354,7 @@ public partial class App : System.Windows.Application
                     main.ReportFocusRecoveryError("Dock 原型无法注册或显示。");
             }
         }
+#endif
     }
 
 #endif
@@ -808,6 +867,7 @@ public partial class App : System.Windows.Application
 /// <summary>命令行参数。</summary>
 public sealed record AppOptions(bool Dev, bool Restore, bool Smoke, bool Preview)
 {
+    public bool Configure { get; init; }
     public bool DockAppBar { get; init; }
     public bool DockSelfTest { get; init; }
 
@@ -820,6 +880,7 @@ public sealed record AppOptions(bool Dev, bool Restore, bool Smoke, bool Preview
             args.Contains("--smoke", StringComparer.OrdinalIgnoreCase),
             args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
         {
+            Configure = args.Contains("--configure", StringComparer.OrdinalIgnoreCase),
             DockAppBar = dev && args.Contains("--dock-appbar", StringComparer.OrdinalIgnoreCase),
             DockSelfTest = args.Contains("--dockselftest", StringComparer.OrdinalIgnoreCase),
         };

@@ -12,11 +12,13 @@ namespace focus_desktop;
 /// <summary>Small, non-owned launcher for the frozen external-app list.</summary>
 internal sealed class DockWindow : Window
 {
+#if !DESKTOP_ALPHA
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoOwnerZOrder = 0x0200;
     private static readonly IntPtr HwndTopmost = new(-1);
+#endif
     private TopBarWindow? _topBar;
     private readonly bool _fullScreen;
 
@@ -24,11 +26,20 @@ internal sealed class DockWindow : Window
     private readonly FocusModeService _focus;
     private readonly ExternalAppWindowService _windows;
     private readonly AppBarWindowService _appBar;
+#if DESKTOP_ALPHA
+    internal ExternalAppWindowService Windows => _windows;
+    internal bool RailReserved { get; private set; }
+    internal bool RailAnimating { get; private set; }
+    private bool _changingLayout;
+    private bool _releasing;
+#else
     private readonly TextBlock _status;
     private readonly Dictionary<string, WpfButton> _entryButtons = new();
     private readonly WpfButton _returnButton;
     private readonly System.Windows.Threading.DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+#endif
     private bool _isClosed;
+    internal bool IsNavigationShown => _topBar?.IsVisible == true;
     private int _registrationFailureQueued;
 
     public bool IsExternalWindowForeground => _windows.IsExternalWindowForeground;
@@ -63,6 +74,12 @@ internal sealed class DockWindow : Window
         _focus = focus;
         _fullScreen = fullScreen;
         WindowTransitions.Disable(this);
+#if DESKTOP_ALPHA
+        Title = "Focus Desk 软件栏";
+        Width = 88;
+        Height = Math.Max(1, SystemParameters.PrimaryScreenHeight - 52);
+        Closing += (_, e) => e.Cancel = !_releasing && IsNavigationShown;
+#else
         _main.PersistentNavigationRequested += ReturnToFocusDesk;
 
         Title = "Focus Desk 软件栏";
@@ -71,13 +88,22 @@ internal sealed class DockWindow : Window
         MinWidth = 96;
         MaxWidth = 96;
         MinHeight = 360;
+#endif
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = 0;
+#if DESKTOP_ALPHA
+        Top = 52;
+#else
         Top = 0;
+#endif
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         ShowActivated = false;
+#if DESKTOP_ALPHA
+        Background = main.MainLayout.Background;
+        UseLayoutRounding = true;
+#else
         Background = new WpfSolidColorBrush(WpfColor.FromRgb(23, 27, 34));
         Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(237, 240, 246));
         UseLayoutRounding = true;
@@ -150,6 +176,7 @@ internal sealed class DockWindow : Window
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
         Content = root;
+#endif
 
         var windows = new ExternalAppWindowService(entries, keyboard);
         try
@@ -160,6 +187,9 @@ internal sealed class DockWindow : Window
             windows.ActiveExternalWindowUnavailable += OnActiveExternalWindowUnavailable;
             _windows = windows;
             _appBar = appBar;
+#if DESKTOP_ALPHA
+            main.AttachDesktopSoftware(_windows);
+#endif
         }
         catch
         {
@@ -167,6 +197,7 @@ internal sealed class DockWindow : Window
             throw;
         }
 
+#if !DESKTOP_ALPHA
         SelectEntry(null);
         _clock.Tick += (_, _) =>
         {
@@ -174,14 +205,22 @@ internal sealed class DockWindow : Window
             if (_windows.ForegroundEntryId is { } id) SelectEntry(id);
         };
         _clock.Start();
+#endif
 
         Closed += (_, _) =>
         {
             _isClosed = true;
+#if DESKTOP_ALPHA
+            _main.DetachDesktopSoftware(_windows);
+            if (Content is FrameworkElement sidebar) sidebar.RenderTransform = null;
+            Content = null;
+            _main.RestoreDesktopSidebar();
+#else
             _clock.Stop();
             footer.Children.Clear();
             _main.RestoreSystemControls();
             _main.PersistentNavigationRequested -= ReturnToFocusDesk;
+#endif
             _topBar?.Release();
             _appBar.RegistrationLost -= OnRegistrationLost;
             _appBar.LayoutChanged -= OnAppBarLayoutChanged;
@@ -189,13 +228,26 @@ internal sealed class DockWindow : Window
             _appBar.Dispose();
             _windows.Dispose();
         };
+#if !DESKTOP_ALPHA
         footer.Children.Add(_main.DetachSystemControls());
+#endif
     }
 
     public bool TryShowDock(bool registerAppBar)
     {
         try
         {
+#if DESKTOP_ALPHA
+            _changingLayout = true;
+            Content = _main.DetachDesktopSidebar(this);
+            _topBar = new TopBarWindow(_main, _fullScreen, () => _appBar.Layout?.ApprovedBounds.Right ?? 0);
+            _topBar.AppBar.LayoutChanged += OnAppBarLayoutChanged;
+            if (!_topBar.TryShow(registerAppBar, OnRegistrationLost)) return false;
+            WindowTransitions.SetVisible(this, false);
+            Show();
+            if (!registerAppBar) Topmost = true;
+            return CommitRail(_main.RailVisible);
+#else
             WindowTransitions.SetVisible(this, false);
             Show();
             if (registerAppBar)
@@ -217,6 +269,7 @@ internal sealed class DockWindow : Window
                 SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0,
                     SwpNoActivate | SwpNoOwnerZOrder | SwpNoMove | SwpNoSize);
             return true;
+#endif
         }
         catch
         {
@@ -226,12 +279,78 @@ internal sealed class DockWindow : Window
 
     public bool ReleaseAppBar()
     {
+#if DESKTOP_ALPHA
+        _windows.CancelRequests();
+        _releasing = true;
+#endif
         _main.CloseSystemControls();
         WindowTransitions.SetVisible(this, false);
+#if DESKTOP_ALPHA
+        if (_topBar != null) _topBar.AppBar.LayoutChanged -= OnAppBarLayoutChanged;
+        return _appBar.Release() && (_topBar?.Release() ?? true);
+#else
         if (_topBar != null && !_topBar.Release()) return false;
         return _appBar.Release();
+#endif
     }
 
+#if DESKTOP_ALPHA
+    internal void AnimateRail(bool visible)
+    {
+        if (_releasing || _topBar == null) return;
+        RailAnimating = true;
+        var sidebar = (FrameworkElement)Content;
+        sidebar.Visibility = Visibility.Visible;
+        if (visible) Topmost = true;
+        var slide = new System.Windows.Media.TranslateTransform();
+        sidebar.RenderTransform = slide;
+        var animation = new System.Windows.Media.Animation.DoubleAnimation(
+            visible ? -Width : 0, visible ? 0 : -Width, TimeSpan.FromMilliseconds(160));
+        animation.Completed += (_, _) =>
+        {
+            sidebar.RenderTransform = null;
+            RailAnimating = false;
+            if (_releasing || _isClosed) return;
+            try
+            {
+                if (CommitRail(visible)) return;
+            }
+            catch (Exception ex) { CrashReporter.Write(ex, "dock-rail"); }
+            OnRegistrationLost("Windows 未能更新软件栏工作区。");
+        };
+        slide.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, animation);
+        if (visible) WindowTransitions.SetVisible(this, true);
+    }
+
+    private bool CommitRail(bool visible)
+    {
+        _changingLayout = true;
+        RailReserved = visible;
+        if (_topBar!.AppBar.IsRegistered)
+        {
+            if (!(visible ? _appBar.Register() : _appBar.Release())) return false;
+            if (!_topBar.AppBar.Reposition() || _topBar.Layout is not { } layout) return false;
+            if (_focus.IsActive && !AppBarWindowService.ExpandFocusWorkArea(_main, layout.WorkArea)) return false;
+            ApplyLayout(layout.WorkArea);
+        }
+        ((FrameworkElement)Content).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        WindowTransitions.SetVisible(this, visible);
+        _changingLayout = false;
+        return true;
+    }
+
+    private async void ApplyLayout(DesktopRect viewport)
+    {
+        _main.ApplyAppBarWorkArea(viewport);
+        try
+        {
+            if (await _windows.UpdateViewportAsync(viewport)) return;
+        }
+        catch (Exception ex) { CrashReporter.Write(ex, "dock-resize"); }
+        if (_isClosed || _releasing || _windows.Viewport != viewport) return;
+        _main.ReportViewportFailure();
+    }
+#else
     private async Task ActivateEntryAsync(ExternalAppEntry entry)
     {
         Activate();
@@ -283,6 +402,7 @@ internal sealed class DockWindow : Window
             ? WpfColor.FromRgb(135, 181, 255) : WpfColor.FromRgb(67, 77, 92));
         System.Windows.Automation.AutomationProperties.SetItemStatus(button, selected ? "当前使用" : "");
     }
+#endif
 
     private void OnRegistrationLost(string reason)
     {
@@ -298,12 +418,17 @@ internal sealed class DockWindow : Window
 
     private void OnAppBarLayoutChanged(AppBarLayout? layout)
     {
+#if DESKTOP_ALPHA
+        if (!_changingLayout && !_releasing && _topBar?.Layout is { } top)
+            ApplyLayout(top.WorkArea);
+#else
         if (layout is { } current)
         {
             var viewport = (_topBar?.Layout ?? current).WorkArea;
             _main.ApplyAppBarWorkArea(viewport);
             _windows.Viewport = viewport;
         }
+#endif
     }
 
     private void OnActiveExternalWindowUnavailable(long revision, long intent)
@@ -311,11 +436,14 @@ internal sealed class DockWindow : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_isClosed || !_windows.IsCurrentUnavailable(revision, intent)) return;
+#if !DESKTOP_ALPHA
             SelectEntry(null);
+#endif
             _main.ReturnToFocusDesk();
         }));
     }
 
+#if !DESKTOP_ALPHA
     private static WpfButton CreateButton(string text, bool emphasized) => new()
     {
         Content = new TextBlock
@@ -343,4 +471,5 @@ internal sealed class DockWindow : Window
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y,
         int width, int height, uint flags);
+#endif
 }

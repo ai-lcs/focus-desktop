@@ -24,7 +24,7 @@
   $('closePrefs').prepend(shortcut);
   $('closePrefs').setAttribute('aria-label', '关闭设置');
   actions.querySelector('small').remove();
-  folder.title = '打开集成预览的隔离学习文件夹';
+  folder.title = '打开学习文件夹';
   folder.onclick = () => send('studyFolder');
   const software = document.createElement('button');
   software.id = 'softwareManager';
@@ -194,7 +194,7 @@
   bridge.addEventListener('message', ({ data: s }) => {
     if (s.type === 'rail') return setRail(s.rail);
     if (s.type === 'settings') return prefs.open ? prefs.close() : prefs.showModal();
-    if (s.type === 'softwareSaved') return prefs.close();
+    if (s.type === 'softwareSaved' || s.type === 'closeSettings') return prefs.close();
     if (s.type === 'error') {
       if (prefs.open) $('saveStatus').textContent = s.message;
       else {
@@ -211,6 +211,19 @@
     setRail(s.rail);
     $('quote').textContent = s.quote;
     renderTimers(s);
+    if (s.preparing) {
+      $('start').disabled = $('hard').disabled = true;
+      $('start').textContent = '等待进入专注桌面';
+      for (const b of $('modes').children) b.disabled = true;
+      $('warning').textContent = '进入专注桌面后可使用番茄钟';
+    }
+    if (s.configureOnly) {
+      software.disabled = true;
+      software.title = '退出后请用「修改配置」调整软件和网站';
+      software.style.opacity = '0.55';
+      software.style.cursor = 'not-allowed';
+      if (first) $('saveStatus').textContent = software.title;
+    }
     if (!composing && s.ack >= goalId) {
       if (task.value !== s.goal) task.value = s.goal;
       renderGoal(s.done);

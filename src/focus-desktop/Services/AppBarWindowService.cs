@@ -99,7 +99,12 @@ internal sealed class AppBarWindowService : IDisposable
         }
 
         if (!TryCaptureMonitorSnapshot(_window, out var currentMonitor)
+#if DESKTOP_ALPHA
+            // The persistent top bar outlives all left-bar registrations.
+            || (_topEdge && !RecoveryService.TryRecordAppBarCandidate(_hwnd, currentMonitor)))
+#else
             || (!_topEdge && !RecoveryService.TryRecordAppBarCandidate(_hwnd, currentMonitor)))
+#endif
         {
             RemoveHook();
             return false;
@@ -214,7 +219,7 @@ internal sealed class AppBarWindowService : IDisposable
             && actualWork == expected.WorkArea;
     }
 
-    private bool Reposition()
+    internal bool Reposition()
     {
         if (!_registered || _hwnd == IntPtr.Zero) return false;
         if (_positioning) return true;
@@ -269,6 +274,12 @@ internal sealed class AppBarWindowService : IDisposable
                 monitorInfo.Monitor.Right, monitorInfo.Monitor.Bottom),
             new DesktopRect(monitorInfo.Work.Left, monitorInfo.Work.Top,
                 monitorInfo.Work.Right, monitorInfo.Work.Bottom), _fullScreen, _topEdge);
+#if DESKTOP_ALPHA
+        // Shell gives the top bar the entire horizontal edge. The rail begins below it.
+        layout = _topEdge
+            ? layout with { ApprovedBounds = layout.ApprovedBounds with { Left = approved.Left } }
+            : layout with { ApprovedBounds = layout.ApprovedBounds with { Top = approved.Top } };
+#endif
         var bounds = layout.ApprovedBounds;
         if (layout.WorkArea.Width <= 0 || layout.WorkArea.Height <= 0) return false;
         var unchanged = GetWindowRect(_hwnd, out var previous)

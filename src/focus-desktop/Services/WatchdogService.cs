@@ -27,6 +27,18 @@ public static class WatchdogService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr securityAttributes);
 
+#if DESKTOP_ALPHA
+    internal static bool IsRunning => _watchdog is { HasExited: false };
+
+    internal static async Task LaunchConfirmedAsync(string generation)
+    {
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.Ready." + generation);
+        Launch(generation);
+        if (!IsRunning || !await Task.Run(() => ready.WaitOne(TimeSpan.FromSeconds(8))) || !IsRunning)
+            throw new InvalidOperationException("恢复进程未能启动，已取消进入专注。");
+    }
+#endif
+
     public static void Launch(string sessionGeneration)
     {
         try
@@ -109,6 +121,12 @@ public static class WatchdogService
             if (parentPid <= 0 || expectedStartTicks <= 0 || string.IsNullOrWhiteSpace(expectedGeneration))
                 return 1;
 
+#if DESKTOP_ALPHA
+            if (!RecoveryService.MatchesWatchdogParent(expectedGeneration, parentPid, expectedStartTicks)
+                || !EventWaitHandle.TryOpenExisting("FocusDesk.Ready." + expectedGeneration, out var ready))
+                return 1;
+            using (ready) ready.Set();
+#endif
             for (; ; )
             {
                 Thread.Sleep(2000);

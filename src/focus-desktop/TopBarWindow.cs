@@ -16,7 +16,13 @@ internal sealed class TopBarWindow : Window
     {
         Title = "Focus Desk 顶部栏";
         WindowTransitions.Disable(this);
+#if DESKTOP_ALPHA
+        Height = 52;
+        Background = main.MainLayout.Background;
+        Closing += (_, e) => e.Cancel = !IsAppBarReleased;
+#else
         Height = 44;
+#endif
         Width = SystemParameters.PrimaryScreenWidth;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -24,17 +30,31 @@ internal sealed class TopBarWindow : Window
         ShowActivated = false;
         Topmost = true;
         UseLayoutRounding = true;
+#if DESKTOP_ALPHA
+        Content = main.DetachDesktopHeader();
+#else
         Content = main.DetachHeader();
+#endif
         _appBar = new AppBarWindowService(this, fullScreen, topEdge: true, leftBoundary: leftBoundary);
+#if !DESKTOP_ALPHA
         _appBar.LayoutChanged += layout => { if (layout is { } current) main.ApplyAppBarWorkArea(current.WorkArea); };
+#endif
         Closed += (_, _) =>
         {
             _appBar.Dispose();
             Content = null;
+#if DESKTOP_ALPHA
+            main.RestoreDesktopHeader();
+#else
             main.RestoreHeader();
+#endif
             _restored = true;
         };
     }
+
+#if DESKTOP_ALPHA
+    internal AppBarWindowService AppBar => _appBar;
+#endif
 
     internal bool TryShow(bool registerAppBar, Action<string> failure)
     {
@@ -47,9 +67,13 @@ internal sealed class TopBarWindow : Window
             if (registered) WindowTransitions.SetVisible(this, true);
             return registered;
         }
+#if DESKTOP_ALPHA
+        Left = Top = 0;
+#else
         Left = 96;
         Top = 0;
         Width = Math.Max(1, SystemParameters.PrimaryScreenWidth - 96);
+#endif
         WindowTransitions.SetVisible(this, true);
         return true;
     }

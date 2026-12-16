@@ -49,6 +49,10 @@ public sealed class WebTabService : IDisposable
         return info;
     }
 
+#if DESKTOP_ALPHA
+    internal AppSettings? FrozenSettings { get; set; }
+#endif
+
     public WebTabService()
     {
         _profileDir = Path.Combine(Paths.DataDir, "WebViewProfile");
@@ -164,6 +168,9 @@ public sealed class WebTabService : IDisposable
                 catch (Exception ex) { CrashReporter.Write(ex, "text-preview-style"); }
             };
 
+#if DESKTOP_ALPHA
+            var cfg = FrozenSettings ?? throw new InvalidOperationException("站点配置尚未就绪。");
+#else
             var cfg = AppSettings.LoadOrDefault();
             // 站点 preset 的域名真相在 SiteCatalog。这里不能只信 config 中旧的
             // whitelist，否则升级后新增/迁移的域名（如 notebook.google.com）
@@ -171,6 +178,7 @@ public sealed class WebTabService : IDisposable
             SiteCatalog.ComputeEffectiveDomains(cfg, out var effectiveWhitelist, out var effectiveLoginDomains);
             cfg.Whitelist = effectiveWhitelist;
             cfg.LoginDomains = effectiveLoginDomains;
+#endif
             WirePolicy(view, cfg);
             WireTextPreview(view, cfg, env);
             WireTitleSync(info, view);

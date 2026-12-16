@@ -26,6 +26,11 @@ public static class RecoveryService
         [property: JsonPropertyName("session_generation")] string? SessionGeneration = null,
         [property: JsonPropertyName("original_taskbar_state")] int? OriginalTaskbarState = null);
 
+#if DESKTOP_ALPHA
+    internal static bool MatchesWatchdogParent(string generation, int pid, long ticks) =>
+        ReadState() is { } state && DesktopSessionRecoveryProtocol.Matches(ToSnapshot(state), generation, pid, ticks);
+#endif
+
     internal static string MarkActive(MonitorWorkAreaSnapshot? originalMonitor = null)
     {
         if (WasActiveLastTime())
