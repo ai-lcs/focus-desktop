@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         _clock.Start();
 #if INTEGRATION
         StartupProbe.Mark("homeStart");
-        InitializeHome();
+        InitializeHome(cfg);
         Loaded += (_, _) => StartupProbe.Mark("layout");
 #else
         _timer.Tick += (_, _) => RefreshFreeTimer();

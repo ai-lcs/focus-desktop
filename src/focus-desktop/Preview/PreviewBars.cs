@@ -10,6 +10,7 @@ using System.Windows.Media;
 using Cursors = System.Windows.Input.Cursors;
 using Color = System.Windows.Media.Color;
 #if INTEGRATION
+using focus_desktop.Services;
 using static focus_desktop.MainWindow;
 #else
 using static focus_desktop.PreviewWindow;
@@ -45,6 +46,49 @@ internal sealed class PreviewBars
 
 #if INTEGRATION
     public Button AddButton => _add;
+    private readonly Dictionary<string, NavigationIcons> _appIcons = new();
+    private readonly Dictionary<string, NavigationIcons> _siteIcons = new();
+
+    public void SetAppIcons(IReadOnlyList<ExternalAppEntry> entries)
+    {
+        var keep = entries.Select(entry => entry.Id).ToHashSet();
+        foreach (var id in _appIcons.Keys.Where(id => !keep.Contains(id)).ToArray())
+            _appIcons.Remove(id);
+        foreach (var entry in entries)
+        {
+            if (_appIcons.ContainsKey(entry.Id)) continue;
+            _appIcons[entry.Id] = new NavigationIcons(entry.Id, entry);
+            _appState = null;
+        }
+    }
+
+    public void LoadSiteIcon(string tabId, string siteUrl)
+    {
+        if (_siteIcons.TryGetValue(tabId, out var previous) && previous.Matches(siteUrl)) return;
+        ForgetSiteIcon(tabId);
+        if (!Uri.TryCreate(siteUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) return;
+        _siteIcons[tabId] = new NavigationIcons(uri.GetLeftPart(UriPartial.Authority));
+        _last = default;
+    }
+
+    public void TrackSiteIcon(string tabId, string siteUrl, Microsoft.Web.WebView2.WinForms.WebView2 view)
+    {
+        LoadSiteIcon(tabId, siteUrl);
+        if (_siteIcons.TryGetValue(tabId, out var icon) && view.CoreWebView2 is { } core)
+            icon.Track(core);
+    }
+
+    public void ForgetSiteIcon(string tabId)
+    {
+        if (_siteIcons.Remove(tabId, out var icon)) icon.Detach();
+    }
+
+    public void DisposeIcons()
+    {
+        foreach (var icon in _siteIcons.Values) icon.Detach();
+        _siteIcons.Clear();
+        _appIcons.Clear();
+    }
 
     public void UpdateClock(string time, string mini)
     {
@@ -132,6 +176,13 @@ internal sealed class PreviewBars
         rail.Children.Add(new ScrollViewer { Content = apps, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
     }
 
+    public void SetRailVisible(bool rail)
+    {
+        Sidebar.Visibility = rail ? Visibility.Visible : Visibility.Collapsed;
+        _settings.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+        FitHeader();
+    }
+
     public void Update(JsonElement state)
     {
 #if !INTEGRATION
@@ -139,9 +190,7 @@ internal sealed class PreviewBars
         _timer.Text = state.GetProperty("mini").GetString();
         _mini.Visibility = string.IsNullOrEmpty(_timer.Text) ? Visibility.Collapsed : Visibility.Visible;
 #endif
-        var rail = state.GetProperty("rail").GetBoolean();
-        Sidebar.Visibility = rail ? Visibility.Visible : Visibility.Collapsed;
-        _settings.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+        SetRailVisible(state.GetProperty("rail").GetBoolean());
         var apps = state.GetProperty("apps");
         if (_appState != apps.GetRawText())
         {
@@ -154,7 +203,12 @@ internal sealed class PreviewBars
             {
                 var id = entry.GetProperty("id").GetString()!;
                 var name = entry.GetProperty("name").GetString()!;
-                var app = RailButton(Badge(entry, 28), name, "app", id);
+                var badge = Badge(entry, 28);
+                var app = RailButton(badge, name, "app", id);
+#if INTEGRATION
+                AutomationProperties.SetAutomationId(app, "app_" + id);
+                if (_appIcons.TryGetValue(id, out var slot)) slot.Attach(app, badge);
+#endif
                 app.Margin = new Thickness(0, 0, 0, 5);
                 _appList.Children.Add(_apps[id] = app);
             }
@@ -164,7 +218,7 @@ internal sealed class PreviewBars
         var active = state.GetProperty("active").GetString()!;
         var external = state.GetProperty("external").GetString()!;
         var next = (tabs.GetRawText(), active, external);
-        if (_last == next) { FitHeader(); return; }
+        if (_last == next) return;
         _last = next;
         foreach (var (key, button) in _apps)
         {
@@ -199,6 +253,7 @@ internal sealed class PreviewBars
             var open = ActionButton(content, name, "tab", id, web ? 1 : 6);
 #if INTEGRATION
             AutomationProperties.SetAutomationId(open, "tab_" + id);
+            if (web && _siteIcons.TryGetValue(id, out var slot)) slot.Attach(open, (Border)icon);
 #endif
             open.MinWidth = web ? 0 : 34;
             open.Foreground = current ? Accent : Dim;

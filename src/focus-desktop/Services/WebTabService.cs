@@ -56,6 +56,9 @@ public sealed class WebTabService : IDisposable
     }
 
     public IReadOnlyList<TabInfo> Tabs => _tabs;
+#if INTEGRATION
+    internal event Action<TabInfo>? ViewCreated;
+#endif
 
     private static bool IsLocalText(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile
@@ -181,6 +184,10 @@ public sealed class WebTabService : IDisposable
                 view.CoreWebView2.Navigate(info.InitialUrl);
             if (info.PendingView != view) return;
             info.View = view;
+#if INTEGRATION
+            try { ViewCreated?.Invoke(info); }
+            catch (Exception ex) { CrashReporter.Write(ex, "tab-icon"); }
+#endif
             creation.TrySetResult(info);
         }
         catch (Exception ex)

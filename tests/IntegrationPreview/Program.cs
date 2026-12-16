@@ -24,6 +24,7 @@ class Probe
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length == 0 && SoftwareChecks.TryRunFixture()) return 0;
         if (Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "preview-data")) throw new Exception("data guard");
         Paths.EnsureDirectories();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -33,7 +34,13 @@ class Probe
         app.Resources = (ResourceDictionary)XamlReader.Parse(resources.ToString());
         app.Startup += async (_, _) =>
         {
-            try { await Verify(args[0], args.Contains("--browser-exit")).WaitAsync(TimeSpan.FromSeconds(120)); app.Shutdown(0); }
+            try
+            {
+                var software = args.Contains("--software");
+                await Verify(args[0], args.Contains("--browser-exit"), software, args.Contains("--quick"))
+                    .WaitAsync(TimeSpan.FromSeconds(software ? 600 : 120));
+                app.Shutdown(SoftwareChecks.ForegroundIncomplete ? 2 : 0);
+            }
             catch (Exception e) { Console.WriteLine(e); app.Shutdown(1); }
         };
         return app.Run();
@@ -44,7 +51,7 @@ class Probe
         else for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
             foreach (var item in Buttons(VisualTreeHelper.GetChild(node, i))) yield return item;
     }
-    static async Task Verify(string root, bool testBrowserExit)
+    static async Task Verify(string root, bool testBrowserExit, bool testSoftware, bool quick)
     {
 
         if (File.Exists(Paths.ConfigFile)) throw new Exception("Use a fresh run folder.");
@@ -52,6 +59,15 @@ class Probe
         listener.Start();
         var slowStarted = new TaskCompletionSource();
         var allowResponse = new TaskCompletionSource();
+        using var icon = new MemoryStream();
+        using (var bitmap = new System.Drawing.Bitmap(16, 16))
+        {
+            using var graphic = System.Drawing.Graphics.FromImage(bitmap);
+            graphic.Clear(System.Drawing.Color.Teal);
+            bitmap.Save(icon, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        var iconBytes = icon.ToArray();
+        int requests = 0;
         async Task Serve(TcpClient client)
         {
             using (client)
@@ -61,9 +77,16 @@ class Probe
                     using var reader = new StreamReader(stream);
                     string? line = await reader.ReadLineAsync();
                     if (line == null) return;
+                    Interlocked.Increment(ref requests);
                     while (await reader.ReadLineAsync() is { Length: > 0 }) { }
                     if (line.StartsWith("GET /2 ")) { slowStarted.TrySetResult(); await allowResponse.Task; }
-                    var response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n<title>QA</title><textarea id='draft'></textarea>";
+                    if (line.StartsWith("GET /icon.png "))
+                    {
+                        await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n"u8.ToArray());
+                        await stream.WriteAsync(iconBytes);
+                        return;
+                    }
+                    var response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n<title>QA</title><link rel='icon' href='/icon.png'><textarea id='draft'></textarea>";
                     await stream.WriteAsync(Encoding.UTF8.GetBytes(response));
                 }
                 catch (IOException) { }
@@ -137,15 +160,16 @@ class Probe
         }
         Task Check(string label, string js = "true", Func<bool>? native = null) => Wait(label, async () =>
             (bool)Read("_homeReady")! && Home()?.CoreWebView2 != null && (native?.Invoke() ?? true) && await Js(js) == "true");
-        async Task Capture(string file)
+        async Task Capture(string file, Window? target = null)
         {
             await Task.Delay(500);
-            var dpi = VisualTreeHelper.GetDpi(w);
-            using var image = new System.Drawing.Bitmap((int)Math.Round(w.ActualWidth * dpi.DpiScaleX), (int)Math.Round(w.ActualHeight * dpi.DpiScaleY), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            target ??= w;
+            var dpi = VisualTreeHelper.GetDpi(target);
+            using var image = new System.Drawing.Bitmap((int)Math.Round(target.ActualWidth * dpi.DpiScaleX), (int)Math.Round(target.ActualHeight * dpi.DpiScaleY), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
             using (var graphics = System.Drawing.Graphics.FromImage(image))
             {
                 var dc = graphics.GetHdc();
-                try { if (!PrintWindow(new WindowInteropHelper(w).Handle, dc, 2)) throw new Exception("PrintWindow failed"); }
+                try { if (!PrintWindow(new WindowInteropHelper(target).Handle, dc, 2)) throw new Exception("PrintWindow failed"); }
                 finally { graphics.ReleaseHdc(dc); }
             }
             image.Save(Path.Combine(root, file + ".png"), System.Drawing.Imaging.ImageFormat.Png);
@@ -190,6 +214,8 @@ class Probe
             () => (bool)Read("_goalDone")! && !session.FreeStarted);
         Call("OpenHomeSettings");
         await Check("settings", "$('prefs').open");
+        Assert(await Js("""['softwareManager','studyFolder'].every(id=>$(id).clientHeight>=40 && $(id).scrollWidth<=$(id).clientWidth) && $('closePrefs').querySelector('kbd').textContent==='Esc'""") == "true",
+            "settings actions fit and Esc is grouped with close");
         await Js("($('stars').click(), $('frost').value='34', $('frost').dispatchEvent(new Event('input')), $('showQuote').click())");
         var path = Path.Combine(Paths.DataDir, "appearance.json");
         await Check("appearance changes", "$('quote').hidden && $('frost').value==='34' && document.body.dataset.scene==='stars'",
@@ -232,10 +258,14 @@ class Probe
             ((FrameworkElement)w.FindName("WebHost")).IsVisible == (id != "home") &&
             (id == "home" ? !((FrameworkElement)w.FindName("WebHost")).IsVisible : Info(id).View is { Visible: true, Parent: { } parent } target && parent.Controls.GetChildIndex(target) == 0);
         var siteStart = Stopwatch.StartNew();
+        Assert(requests == 0, "no site or icon requests before first selection");
         Tab("qa1");
         Console.WriteLine("First site selection (ms) " + siteStart.ElapsedMilliseconds);
         await Page("qa1", "!!document.getElementById('draft')");
         Console.WriteLine("First loopback site DOM (ms) " + siteStart.ElapsedMilliseconds);
+        if (testSoftware)
+            await Wait("site favicon displayed", () => Task.FromResult(Buttons(w).Any(b =>
+                AutomationProperties.GetAutomationId(b) == "tab_qa1" && AutomationProperties.GetItemStatus(b) == "icon")));
         var browser = Info("qa1").View!;
         await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('draft').value='saved';chrome.webview?.postMessage({type:'free.start',id:1})");
         Tab("qa2");
@@ -260,16 +290,18 @@ class Probe
         Assert(Visible(fileId) && web.Tabs.Count == 6, "local file outside five site slots");
         await Capture("file");
         string[] ids = ["qa4", "qa5", "files", "qa1", fileId, "qa3", "qa2", "home"];
-        for (int i = 0; i < 200; i++)
+        int switches = quick ? 8 : 504;
+        for (int i = 0; i < switches; i++)
         {
             Tab(ids[i % ids.Length]);
             if (i % 8 == 7) await Task.Delay(10);
         }
         await Page("qa4", "!!document.getElementById('draft')");
         await Page("qa5", "!!document.getElementById('draft')");
-        Assert(Visible("home") && web.Tabs.Count == 6, "200 rapid switches settle on home");
+        Assert(Visible("home") && web.Tabs.Count == 6, $"{switches} rapid switches settle on home");
         var latencies = new List<double>();
-        for (int i = 0; i < 200; i++)
+        int loaded = quick ? 5 : 200;
+        for (int i = 0; i < loaded; i++)
         {
             string id = $"qa{1 + i % 5}";
             var watch = Stopwatch.StartNew();
@@ -279,7 +311,7 @@ class Probe
             latencies.Add(watch.Elapsed.TotalMilliseconds);
         }
         latencies.Sort();
-        Console.WriteLine($"PASS 200 loaded switches, dispatcher P95 {latencies[189]:F2} ms");
+        Console.WriteLine($"PASS {loaded} loaded switches, dispatcher P95 {latencies[(int)Math.Ceiling(loaded * .95) - 1]:F2} ms");
         var count = web.Tabs.Count;
         var sixth = typeof(MainWindow).GetField("_sites", flags)!.GetValue(w) as List<SiteCatalog.SiteDef>;
         Call("OpenSite", sixth![0] with { AllowMulti = true }, true);
@@ -288,6 +320,23 @@ class Probe
         await Page("qa1", "document.getElementById('draft').value==='saved'");
         Assert(Visible("qa1") && browser == Info("qa1").View, "draft and WebView retained");
         Tab("home");
+        if (testSoftware)
+        {
+            await SoftwareChecks.RunAsync(w, dialog => Capture(dialog == w ? "software-rail" : "software-manager", dialog), quick);
+            int toggles = quick ? 4 : 200;
+            var homeSize = Home()!.ClientSize;
+            for (int i = 0; i < toggles; i++)
+            {
+                Call("ToggleRail");
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                bool shown = i % 2 == 1;
+                if (Home()!.ClientSize != homeSize) throw new Exception("Rail resized the home browser");
+                if ((bool)Read("_railVisible")! != shown || (Find("桌面") != null) != shown)
+                    throw new Exception("Incorrect rail visibility");
+            }
+            Assert(Visible("home") && browser == Info("qa1").View, $"{toggles} rail toggles, website and home retained");
+            await Page("qa1", "document.getElementById('draft').value==='saved'");
+        }
         async Task Rebuild()
         {
             var oldView = Home()!;

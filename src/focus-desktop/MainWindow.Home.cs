@@ -25,6 +25,10 @@ public partial class MainWindow
         .ToDictionary(n => n[3..].Replace('\\', '/'));
     private readonly HomeAppearance _appearance = new();
     private readonly WindowsFormsHost _homeHost = new();
+    private readonly System.Windows.Forms.Panel _homeViewport = new()
+    {
+        BackColor = System.Drawing.Color.FromArgb(8, 28, 45)
+    };
     private readonly TextBlock _homeStatus = new()
     {
         Foreground = Brushes.White, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
@@ -37,9 +41,9 @@ public partial class MainWindow
     private long _version, _ack;
     private string HomePage => Origin + "index.html#" + _token;
 
-    private void InitializeHome()
+    private void InitializeHome(AppSettings cfg)
     {
-        Title = "Focus Desk · 3.0 集成预览 · 无锁";
+        Title = "Focus Desk · 3.0 集成预览 · 4B-1 无锁";
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
         _web!.Unresponsive += PromptForReload;
@@ -76,6 +80,12 @@ public partial class MainWindow
         MainLayout.Children.Add(_bars.Header);
         MainLayout.Children.Add(_bars.Sidebar);
         MainLayout.Children.Add(_fileStrip);
+        MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_softwareNotice, 3);
+        Grid.SetColumnSpan(_softwareNotice, 2);
+        MainLayout.Children.Add(_softwareNotice);
+        _softwareEntries = cfg.ExternalApps?.OrderBy(x => x.Order).ToArray() ?? [];
+        _web.ViewCreated += TrackSiteIcon;
         RegisterNavigationSites();
         HomeView.Children.Clear();
         HomeView.ColumnDefinitions.Clear();
@@ -87,6 +97,7 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Children = { _homeStatus, _retry }
         });
+        _homeViewport.ClientSizeChanged += (_, _) => FitHomeViewport();
         HomeView.Children.Add(_homeHost);
         _timer.Tick += (_, _) => SyncHome();
         _clock.Tick += (_, _) => SyncHome();
@@ -150,6 +161,15 @@ public partial class MainWindow
             "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     }
 
+    // Keep the wallpaper and browser anchored to the window. The native rail only clips the left edge.
+    private void FitHomeViewport()
+    {
+        if (_homeView == null || _bars == null || _homeViewport.ClientSize.IsEmpty) return;
+        var size = _homeViewport.ClientSize;
+        int inset = _railVisible ? (int)Math.Round(_bars.Sidebar.Width * VisualTreeHelper.GetDpi(_homeHost).DpiScaleX) : 0;
+        _homeView.SetBounds(-inset, 0, size.Width + inset, size.Height);
+    }
+
     private async Task LoadHomeAsync()
     {
         if (_closed) return;
@@ -171,7 +191,9 @@ public partial class MainWindow
         try
         {
             _homeHost.Visibility = Visibility.Visible;
-            _homeHost.Child = view;
+            _homeHost.Child ??= _homeViewport;
+            FitHomeViewport();
+            _homeViewport.Controls.Add(view);
             view.KeyDown += NavigationWebKeyDown;
             view.CreateControl();
             StartupProbe.Mark("loaded");
@@ -236,7 +258,7 @@ public partial class MainWindow
         var old = _homeView;
         _homeView = null;
         if (old == null) return;
-        try { _homeHost.Child = null; }
+        try { _homeViewport.Controls.Remove(old); }
         catch (Exception ex) { CrashReporter.Write(ex, "home-detach"); }
         try { old.Dispose(); }
         catch (Exception ex) { CrashReporter.Write(ex, "home-dispose"); }
@@ -247,6 +269,9 @@ public partial class MainWindow
         _closed = true;
         _homeReady = false;
         _web!.BrowserExited -= OnBrowserExited;
+        _web.ViewCreated -= TrackSiteIcon;
+        ReleaseSoftware();
+        _bars.DisposeIcons();
         _web.Unresponsive -= PromptForReload;
         Session.Pomodoro.Changed -= SyncHome;
         Session.Pomodoro.Tick -= SyncHome;
@@ -348,6 +373,7 @@ public partial class MainWindow
                 _ready.TrySetResult(true);
                 StartupProbe.Mark("painted");
                 StartupProbe.Click(view, Session, this);
+                _ = Dispatcher.InvokeAsync(LoadNavigationIcons, DispatcherPriority.ApplicationIdle);
                 if (_settingsPending) { _settingsPending = false; PostHome(new { type = "settings" }); }
                 return;
             }
@@ -383,6 +409,10 @@ public partial class MainWindow
                     break;
                 case "remove": _appearance.Remove(); break;
                 case "photoFailed": _appearance.PhotoFailed(m.GetProperty("photoUrl").GetString() ?? ""); break;
+                case "manageSoftware":
+                    await Dispatcher.Yield();
+                    if (view == _homeView && _activeTab == "home" && IsEnabled) ManageSoftware();
+                    break;
                 case "studyFolder":
                     var study = Path.Combine(Paths.DataDir, "study");
                     Directory.CreateDirectory(study);

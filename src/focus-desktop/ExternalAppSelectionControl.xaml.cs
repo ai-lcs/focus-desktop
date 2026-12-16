@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using focus_desktop.Services;
@@ -36,6 +37,29 @@ public partial class ExternalAppSelectionControl : WpfUserControl
         CountText.Text = "正在扫描 Windows 应用和开始菜单…";
     }
 
+    private bool _manager = false;
+
+#if INTEGRATION
+    internal void PrepareManager(IEnumerable<ExternalAppEntry> entries)
+    {
+        _manager = true;
+        PickerTitle.Text = "管理软件栏";
+        PickerHint.Text = "勾选软件后可调整顺序。每个软件只能选择一个入口，全部取消勾选可清空软件栏。";
+        SearchBox.Background = new SolidColorBrush(WpfColor.FromRgb(21, 51, 72));
+        SearchBox.Foreground = SearchBox.CaretBrush = WpfBrushes.White;
+        AppListBorder.Background = new SolidColorBrush(WpfColor.FromRgb(14, 41, 60));
+        SearchBox.BorderBrush = AppListBorder.BorderBrush = RefreshButton.BorderBrush = BrowseButton.BorderBrush =
+            new SolidColorBrush(WpfColor.FromRgb(53, 85, 104));
+        RefreshButton.Background = BrowseButton.Background = SearchBox.Background;
+        RefreshButton.Foreground = BrowseButton.Foreground = WpfBrushes.White;
+        RefreshButton.Style = BrowseButton.Style = (Style)FindResource("NavBtn");
+        foreach (var entry in entries.OrderBy(entry => entry.Order))
+            AppendChoice(entry, true);
+        UpdateCount();
+        CountText.Text = "正在扫描 Windows 应用和开始菜单…";
+    }
+#endif
+
     public async Task InitializeAsync()
     {
         if (_initialized || !_isActive) return;
@@ -57,8 +81,27 @@ public partial class ExternalAppSelectionControl : WpfUserControl
         {
             var scan = await ExternalAppCatalog.ScanDesktopAsync(cancellation.Token);
             if (!_isActive || cancellation.IsCancellationRequested) return;
-            foreach (var entry in scan.Entries) AddEntry(entry, out _);
+            int processed = 0;
+            foreach (var entry in scan.Entries)
+            {
+                if (_manager && ++processed % 32 == 0)
+                {
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                    if (!_isActive || cancellation.IsCancellationRequested) return;
+                }
+                AddEntry(entry, out _);
+            }
+            UpdateNameHints();
             ShowErrors(scan.Errors.Select(error => $"{Path.GetFileName(error.Path)}：{error.Message}"));
+            if (scan.Errors.Count > 0)
+            {
+                int missing = scan.Errors.Count(error => error.MissingTarget);
+                int unresolved = scan.Errors.Count - missing;
+                var summary = new List<string>();
+                if (missing > 0) summary.Add($"{missing} 个失效快捷方式（目标文件不存在）");
+                if (unresolved > 0) summary.Add($"{unresolved} 个无法解析的入口");
+                ErrorText.Text = $"已跳过 {string.Join("、", summary)}，悬停查看详情。";
+            }
             UpdateCount();
         }
         catch (OperationCanceledException) { }
@@ -102,6 +145,7 @@ public partial class ExternalAppSelectionControl : WpfUserControl
             Title = "选择应用快捷方式或程序",
             Filter = "应用快捷方式或程序 (*.lnk;*.exe)|*.lnk;*.exe|快捷方式 (*.lnk)|*.lnk|应用程序 (*.exe)|*.exe",
             Multiselect = true,
+            DereferenceLinks = !_manager,
             CheckFileExists = true,
         };
         var owner = WpfWindow.GetWindow(this);
@@ -121,7 +165,20 @@ public partial class ExternalAppSelectionControl : WpfUserControl
                 {
                     var entry = await ExternalAppCatalog.ResolveAsync(path);
                     if (!_isActive) return;
-                    if (!AddEntry(entry, out var identityConflict))
+                    if (_manager)
+                    {
+                        var choice = UseBrowsedEntry(entry);
+                        var conflict = SelectedConflict(choice);
+                        if (conflict != null)
+                            errors.Add(ExternalAppEntry.DescribeWindowMatchIdentityConflict(conflict, entry));
+                        else
+                        {
+                            SearchBox.Clear();
+                            choice.Check!.IsChecked = true;
+                            choice.Row!.BringIntoView();
+                        }
+                    }
+                    else if (!AddEntry(entry, out var identityConflict))
                         errors.Add(identityConflict ?? $"{Path.GetFileName(path)}：这个入口已在列表中。");
                     else if (identityConflict != null)
                         errors.Add(identityConflict);
@@ -134,6 +191,7 @@ public partial class ExternalAppSelectionControl : WpfUserControl
             }
 
             if (!_isActive) return;
+            UpdateNameHints();
             ShowErrors(errors);
             UpdateCount();
         }
@@ -158,18 +216,64 @@ public partial class ExternalAppSelectionControl : WpfUserControl
             return false;
         }
 
-        var existingIdentity = ExternalAppEntry.FindWindowMatchIdentityConflict(
+        var existingIdentity = _manager ? null : ExternalAppEntry.FindWindowMatchIdentityConflict(
             _choices.Select(choice => choice.Entry), entry);
         identityConflict = existingIdentity == null
             ? null
             : ExternalAppEntry.DescribeWindowMatchIdentityConflict(existingIdentity, entry);
         if (existingIdentity != null) return false;
 
-        var choice = new Choice(entry);
+        AppendChoice(entry, false);
+        return true;
+    }
+
+    private Choice UseBrowsedEntry(ExternalAppEntry entry)
+    {
+        int index = _choices.FindIndex(c => string.Equals(c.Entry.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return AppendChoice(entry, false);
+
+        // 同一启动目标可以来自不同的快捷方式。手动重新选择应替换失效来源并保留顺序。
+        var old = _choices[index];
+        _choices.RemoveAt(index);
+        EntriesPanel.Children.Remove(old.Row!);
+        var replacement = AppendChoice(entry, old.IsSelected);
+        MoveChoice(replacement, index);
+        return replacement;
+    }
+
+    private Choice AppendChoice(ExternalAppEntry entry, bool selected)
+    {
+        var choice = new Choice(entry) { IsSelected = selected };
         _choices.Add(choice);
         RenderChoice(choice);
         _ = LoadIconAsync(choice);
-        return true;
+        return choice;
+    }
+
+    private ExternalAppEntry? SelectedConflict(Choice choice) =>
+        ExternalAppEntry.FindWindowMatchIdentityConflict(
+            _choices.Where(other => other != choice && other.IsSelected).Select(other => other.Entry), choice.Entry);
+
+    private void MoveChoice(Choice choice, int index)
+    {
+        _choices.Remove(choice);
+        _choices.Insert(index, choice);
+        EntriesPanel.Children.Remove(choice.Row!);
+        EntriesPanel.Children.Insert(index, choice.Row!);
+        UpdateCount();
+    }
+
+    private static string SourceLabel(ExternalAppEntry entry, bool scanned)
+    {
+        if (entry.ShortcutPath is not { } shortcut)
+            return scanned ? "应用列表" : entry.AppUserModelId == null ? "程序文件" : "应用标识";
+        bool Under(Environment.SpecialFolder folder) =>
+            shortcut.StartsWith(Environment.GetFolderPath(folder) + @"\", StringComparison.OrdinalIgnoreCase);
+        if (Under(Environment.SpecialFolder.StartMenu)) return "开始菜单";
+        if (Under(Environment.SpecialFolder.CommonStartMenu)) return "公共开始菜单";
+        if (Under(Environment.SpecialFolder.DesktopDirectory)) return "桌面";
+        if (Under(Environment.SpecialFolder.CommonDesktopDirectory)) return "公共桌面";
+        return "快捷方式";
     }
 
     private void RenderChoice(Choice choice)
@@ -189,16 +293,17 @@ public partial class ExternalAppSelectionControl : WpfUserControl
 
         var check = new WpfCheckBox
         {
-            IsChecked = false,
+            IsChecked = choice.IsSelected,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 0, 10, 0),
             Cursor = System.Windows.Input.Cursors.Hand,
         };
         System.Windows.Automation.AutomationProperties.SetAutomationId(check, $"ExternalApp_{choice.Entry.Id}");
+        choice.Check = check;
+        AutomationProperties.SetName(check, choice.Entry.DisplayName);
         check.Checked += (_, _) =>
         {
-            var selectedConflict = ExternalAppEntry.FindWindowMatchIdentityConflict(
-                _choices.Where(other => other.IsSelected).Select(other => other.Entry), choice.Entry);
+            var selectedConflict = SelectedConflict(choice);
             if (selectedConflict != null)
             {
                 choice.IsSelected = false;
@@ -207,9 +312,15 @@ public partial class ExternalAppSelectionControl : WpfUserControl
                 return;
             }
             choice.IsSelected = true;
-            UpdateCount();
+            if (_manager) MoveChoice(choice, _choices.Count(item => item.IsSelected) - 1);
+            else UpdateCount();
         };
-        check.Unchecked += (_, _) => { choice.IsSelected = false; UpdateCount(); };
+        check.Unchecked += (_, _) =>
+        {
+            choice.IsSelected = false;
+            if (_manager) MoveChoice(choice, _choices.Count(item => item.IsSelected));
+            else UpdateCount();
+        };
 
         var icon = new WpfImage
         {
@@ -240,11 +351,21 @@ public partial class ExternalAppSelectionControl : WpfUserControl
                 : choice.Entry.WorkingDirectory;
         var detailText = new TextBlock
         {
-            Text = $"{kindLabel} · 参数：{launchArguments}",
+            Text = $"{kindLabel} · {SourceLabel(choice.Entry, _scanCancellation != null)} · {identity}",
             FontSize = 11,
             Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 160, 166)),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        if (_manager && choice.IsSelected &&
+            ((choice.Entry.ExecutablePath != null && !File.Exists(choice.Entry.ExecutablePath)) ||
+             (choice.Entry.ShortcutPath != null && !File.Exists(choice.Entry.ShortcutPath))))
+        {
+            detailText.Text = "未找到文件 · " + detailText.Text;
+            detailText.Foreground = WpfBrushes.PeachPuff;
+        }
+        if (choice.IsCodex) detailText.Text = "别名 ChatGPT · " + detailText.Text;
+        choice.Details = detailText;
+        choice.Subtitle = detailText.Text;
         details.Children.Add(detailText);
         details.ToolTip = $"身份：{identity}{Environment.NewLine}启动参数：{launchArguments}{Environment.NewLine}工作目录：{workingDirectory}";
         Grid.SetColumn(details, 2);
@@ -257,45 +378,85 @@ public partial class ExternalAppSelectionControl : WpfUserControl
             BorderThickness = new Thickness(0),
             Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 160, 166)),
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = "从本次候选列表移除",
+            ToolTip = _manager ? "从软件栏移除，保存后生效" : "从本次候选列表移除",
         };
         remove.Click += (_, _) =>
         {
+            if (_manager)
+            {
+                check.IsChecked = false;
+                return;
+            }
             _choices.Remove(choice);
             EntriesPanel.Children.Remove(row);
+            UpdateNameHints();
             UpdateCount();
         };
-        Grid.SetColumn(remove, 3);
+        var actions = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        if (_manager)
+        {
+            WpfButton MoveButton(string title, string id, int delta)
+            {
+                var button = new WpfButton
+                {
+                    Content = title, Padding = remove.Padding, Style = (Style)FindResource("NavBtn"),
+                    Background = WpfBrushes.Transparent, BorderThickness = new Thickness(0), FontSize = 13,
+                    Foreground = new SolidColorBrush(WpfColor.FromRgb(99, 243, 212)),
+                };
+                AutomationProperties.SetAutomationId(button, $"ExternalApp{id}_{choice.Entry.Id}");
+                button.Click += (_, _) =>
+                {
+                    var index = _choices.IndexOf(choice) + delta;
+                    if (index < 0 || index >= _choices.Count || !_choices[index].IsSelected) return;
+                    MoveChoice(choice, index);
+                    choice.Row!.BringIntoView();
+                };
+                actions.Children.Add(button);
+                return button;
+            }
+            choice.Up = MoveButton("上移", "Up", -1);
+            choice.Down = MoveButton("下移", "Down", 1);
+            AutomationProperties.SetAutomationId(remove, $"ExternalAppRemove_{choice.Entry.Id}");
+            remove.Style = (Style)FindResource("NavBtn");
+            remove.FontSize = 13;
+            choice.Remove = remove;
+        }
+        actions.Children.Add(remove);
+        Grid.SetColumn(actions, 3);
 
         grid.Children.Add(check);
         grid.Children.Add(icon);
         grid.Children.Add(details);
-        grid.Children.Add(remove);
+        grid.Children.Add(actions);
         row.Child = grid;
         EntriesPanel.Children.Add(row);
         choice.Row = row;
         choice.IconControl = icon;
-        ApplyFilter();
+        row.Visibility = FilterVisibility(choice, SearchBox.Text.Trim());
     }
 
     private static async Task LoadIconAsync(Choice choice)
     {
-        var path = choice.Entry.ExecutablePath ?? choice.Entry.ShortcutPath
-            ?? (choice.Entry.AppUserModelId == null ? null : @"shell:AppsFolder\" + choice.Entry.AppUserModelId);
-        if (string.IsNullOrWhiteSpace(path)) return;
-        try
+        if (choice.IconControl is not { } icon) return;
+        var path = choice.Entry.AppUserModelId is { } id ? @"shell:AppsFolder\" + id : choice.Entry.ExecutablePath;
+        BitmapSource? TryIcon(string? target)
         {
-            var source = await Task.Run(() => ExtractIcon(path));
-            var iconControl = choice.IconControl;
-            if (source != null && iconControl != null)
-                await iconControl.Dispatcher.InvokeAsync(() => iconControl.Source = source);
+            if (string.IsNullOrWhiteSpace(target)) return null;
+            try { return ExtractIcon(target); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"图标不可用 {target} ({ex.Message})");
+                return null;
+            }
         }
-        catch { /* Missing shell icons keep the neutral placeholder. */ }
+        var source = await Task.Run(() => TryIcon(path) ?? TryIcon(choice.Entry.ShortcutPath));
+        if (source != null) icon.Source = source;
+        else icon.ToolTip = "图标不可用";
     }
 
-    private static BitmapSource? ExtractIcon(string path)
+    internal static BitmapSource? ExtractIcon(string path)
     {
-        if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase))
         {
             if (SHParseDisplayName(path, IntPtr.Zero, out var pidl, 0, out _) < 0) return null;
             try
@@ -353,21 +514,49 @@ public partial class ExternalAppSelectionControl : WpfUserControl
         return image;
     }
 
+    private void UpdateNameHints()
+    {
+        foreach (var group in _choices.GroupBy(c => c.Entry.DisplayName, StringComparer.OrdinalIgnoreCase))
+        {
+            var prefix = group.Count() > 1 ? "同名 · " : "";
+            foreach (var choice in group)
+                choice.Details!.Text = prefix + choice.Subtitle;
+        }
+    }
+
     private void UpdateCount()
     {
         var selected = _choices.Count(choice => choice.IsSelected);
+        if (_manager)
+        {
+            for (int i = 0; i < _choices.Count; i++)
+            {
+                var choice = _choices[i];
+                choice.Remove!.Visibility = choice.IsSelected ? Visibility.Visible : Visibility.Collapsed;
+                choice.Up!.Visibility = choice.Down!.Visibility = choice.IsSelected ? Visibility.Visible : Visibility.Collapsed;
+                choice.Up.IsEnabled = i > 0;
+                choice.Down.IsEnabled = i < selected - 1;
+                choice.Up.Opacity = choice.Up.IsEnabled ? 1 : 0.35;
+                choice.Down.Opacity = choice.Down.IsEnabled ? 1 : 0.35;
+            }
+        }
         CountText.Text = $"已选择 {selected} 个应用 · {_choices.Count(choice => choice.Row?.Visibility == Visibility.Visible)} / {_choices.Count} 个候选";
     }
 
     private void Search_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+    private static Visibility FilterVisibility(Choice choice, string query) =>
+        choice.Entry.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (choice.IsCodex && ("ChatGPT".Contains(query, StringComparison.OrdinalIgnoreCase)
+                || "Codex".Contains(query, StringComparison.OrdinalIgnoreCase)))
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void ApplyFilter()
     {
         var query = SearchBox?.Text.Trim() ?? "";
         foreach (var choice in _choices)
             if (choice.Row != null)
-                choice.Row.Visibility = choice.Entry.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    ? Visibility.Visible : Visibility.Collapsed;
+                choice.Row.Visibility = FilterVisibility(choice, query);
         if (CountText != null) UpdateCount();
     }
 
@@ -402,8 +591,15 @@ public partial class ExternalAppSelectionControl : WpfUserControl
     private sealed class Choice(ExternalAppEntry entry)
     {
         public ExternalAppEntry Entry { get; } = entry;
+        public bool IsCodex => string.Equals(Entry.AppUserModelId, ExternalAppCatalog.CodexAppId, StringComparison.OrdinalIgnoreCase);
+        public TextBlock? Details { get; set; }
+        public string Subtitle { get; set; } = "";
         public bool IsSelected { get; set; }
+        public WpfButton? Up { get; set; }
+        public WpfButton? Down { get; set; }
+        public WpfCheckBox? Check { get; set; }
         public WpfImage? IconControl { get; set; }
+        public WpfButton? Remove { get; set; }
         public Border? Row { get; set; }
     }
 }

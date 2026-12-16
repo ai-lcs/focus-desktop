@@ -58,6 +58,7 @@ public partial class MainWindow
                 case "close": CloseTabById(id); break;
                 case "add": ShowNewTabMenu(); break;
                 case "settings": settings(); break;
+                case "app": _ = ActivateSoftwareAsync(id); break;
                 case "rail": ToggleRail(); break;
                 case "exit": ExitButton_Click(this, new RoutedEventArgs()); break;
             }
@@ -83,24 +84,25 @@ public partial class MainWindow
     private void ToggleRail()
     {
         _railVisible = !_railVisible;
-        DrawNavigation();
-        OnNavigationChanged();
+        _bars.SetRailVisible(_railVisible);
+        if (_homeReady) PostHome(new { type = "rail", rail = _railVisible });
+        else SyncHome();
     }
 
-    private static object SiteBadge(Tab tab)
+    private static object Badge(string id, string name)
     {
         // 与 A2 badge(name) 使用相同的码点、32 位哈希和色板。
         string[] colors = ["#ffb987", "#efb1ff", "#baaeff", "#8de0e4", "#ff9cbd", "#c2e995",
             "#92c2ff", "#ffd28b", "#86bcff", "#ffa999", "#9baeff", "#78e2cb"];
         uint hash = 0;
         string? letter = null;
-        foreach (var c in tab.Title.EnumerateRunes())
+        foreach (var c in name.EnumerateRunes())
         {
             hash = unchecked(hash * 31 + (uint)c.Value);
             if (letter == null && (Rune.IsLetter(c) || Rune.IsNumber(c)))
                 letter = Rune.ToUpperInvariant(c).ToString();
         }
-        return new { id = tab.Id, name = tab.Title, letter = letter ?? "•", color = colors[hash % colors.Length] };
+        return new { id, name, letter = letter ?? "•", color = colors[hash % colors.Length] };
     }
 
     private IEnumerable<Tab> NavigationTabs => _web?.Tabs ?? [];
@@ -112,8 +114,9 @@ public partial class MainWindow
         var active = TopTab;
         _bars.Update(JsonSerializer.SerializeToElement(new
         {
-            rail = _railVisible, active, external = "", apps = Array.Empty<string>(),
-            tabs = NavigationTabs.Where(t => !IsFile(t)).Select(SiteBadge)
+            rail = _railVisible, active, external = _activeSoftware,
+            apps = _softwareEntries.Select(a => Badge(a.Id, a.DisplayName)),
+            tabs = NavigationTabs.Where(t => !IsFile(t)).Select(t => Badge(t.Id, t.Title))
         }));
         var files = NavigationTabs.Where(IsFile).ToList();
         if (active != "files" || files.Count == 0)
@@ -147,6 +150,7 @@ public partial class MainWindow
         }
         _web!.RegisterTab(id, name, site.Url);
         _siteTabs.Add(id, site);
+        if (_homeReady) _bars.LoadSiteIcon(id, site.Url);
         return id;
     }
 
@@ -195,6 +199,7 @@ public partial class MainWindow
         if (id is "home" or "files" || _web == null) return;
         if (!_web.CloseTab(id)) return;
         bool site = _siteTabs.Remove(id);
+        if (site) _bars.ForgetSiteIcon(id);
         // 与 A2 一致，关闭网页不自动访问相邻的未加载站点。
         if (_activeTab == id) ActivateTab(site ? "home" : "files");
         else DrawNavigation();
@@ -206,6 +211,8 @@ public partial class MainWindow
     {
         var tab = NavigationTabs.FirstOrDefault(t => t.Id == id);
         if (tab == null && id is not ("home" or "files")) return;
+        _softwareWindows?.CancelRequests();
+        SetSoftwareNotice("");
         long request = ++_selection;
         _activeTab = id;
         HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Collapsed;

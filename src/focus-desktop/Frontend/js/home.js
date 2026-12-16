@@ -13,17 +13,30 @@
   }
 
   document.body.inert = true;
-  document.body.classList.add('native');
+  document.body.classList.add('native', 'integrated');
   const folder = $('first');
   folder.id = 'studyFolder';
-  folder.className = 'link';
-  folder.textContent = '打开学习文件夹';
+  const actions = folder.parentElement;
+  actions.className = 'pref-actions';
+  const shortcut = document.createElement('kbd');
+  shortcut.textContent = 'Esc';
+  shortcut.setAttribute('aria-hidden', 'true');
+  $('closePrefs').prepend(shortcut);
+  $('closePrefs').setAttribute('aria-label', '关闭设置');
+  actions.querySelector('small').remove();
   folder.title = '打开集成预览的隔离学习文件夹';
   folder.onclick = () => send('studyFolder');
+  const software = document.createElement('button');
+  software.id = 'softwareManager';
+  software.title = '添加、移除或排列左侧软件';
+  software.onclick = () => send('manageSoftware');
+  folder.before(software);
   $('hard').title = '开启后预选 30 分钟，专注段内不能暂停、重置或更改时长';
   $('upload').remove();
   $('saveStatus').textContent = '自定义照片仅保存在本机。';
   const paths = {
+    apps: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM17.5 14v7M14 17.5h7',
+    folder: 'M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18',
     circle: 'M12 2a10 10 0 1 0 .001 0',
     pencil: 'M4 16 16 4q1-1 2 0l2 2q1 1 0 2L8 20l-5 1Z M14 6l4 4',
     check: 'M4 12l5 5L20 6',
@@ -36,6 +49,8 @@
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="currentColor" stroke-width="1.75"
       stroke-linecap="round" stroke-linejoin="round" fill="${fill}" d="${paths[key]}"/></svg>`;
   }
+  software.innerHTML = icon('apps') + '软件管理';
+  folder.innerHTML = icon('folder') + '打开学习文件夹';
   const pad = (n) => String(n).padStart(2, '0');
   const fmt = (n) => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
   const time = (date) => pad(date.getHours()) + ':' + pad(date.getMinutes());
@@ -172,8 +187,14 @@
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) prefs.close();
   };
 
+  function setRail(visible) {
+    document.body.style.setProperty('--rail', visible ? '88px' : '0px');
+  }
+
   bridge.addEventListener('message', ({ data: s }) => {
+    if (s.type === 'rail') return setRail(s.rail);
     if (s.type === 'settings') return prefs.open ? prefs.close() : prefs.showModal();
+    if (s.type === 'softwareSaved') return prefs.close();
     if (s.type === 'error') {
       if (prefs.open) $('saveStatus').textContent = s.message;
       else {
@@ -187,7 +208,7 @@
     if (s.type !== 'snapshot' || s.version <= state?.version) return;
     const first = !state;
     state = s;
-    document.body.style.setProperty('--rail', s.rail === false ? '0px' : '88px');
+    setRail(s.rail);
     $('quote').textContent = s.quote;
     renderTimers(s);
     if (!composing && s.ack >= goalId) {

@@ -54,6 +54,25 @@ public static class ExternalAppIdentitySelfTest
                 && scanned.Count == 2);
             Verify("application scan filters maintenance entries",
                 !ExternalAppCatalog.IsApplicationEntry(new ExternalAppEntry { DisplayName = "Uninstall Editor", ExecutablePath = executablePath }));
+            bool Candidate(string name, string file) => ExternalAppCatalog.IsApplicationEntry(
+                new ExternalAppEntry { DisplayName = name, ExecutablePath = Path.Combine(temporaryDirectory, file) });
+            Verify("scan ignores system executables and generic hosts",
+                !ExternalAppCatalog.IsApplicationPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\charmap.exe"))
+                && !Candidate("Tools", "cmd.exe") && Candidate("Editor", @"WindowsTools\editor.exe"));
+            Verify("scan distinguishes package helpers from application entries",
+                !Candidate("Editor", @"WindowsApps\Package\app\resources\editor.exe")
+                && !Candidate("Editor", @"WindowsApps\Package\dotnet\editor.exe")
+                && !Candidate("Editor", @"WindowsApps\Package\WindowsPackageManagerServer.exe")
+                && Candidate("Paint", @"WindowsApps\Package\PaintApp\mspaint.exe")
+                && Candidate("Notepad", @"WindowsApps\Package\Notepad\Notepad.exe")
+                && Candidate("Snipping Tool", @"WindowsApps\Package\SnippingTool\SnippingTool.exe")
+                && Candidate("Outlook", @"WindowsApps\Package\olk.exe")
+                && Candidate("WSL", @"WindowsApps\Package\wsl.exe"));
+            Verify("scan matches words without suppressing product names",
+                Candidate("Helpful RuntimeStudio", "DingtalkLauncher.exe") && Candidate("帮助记忆", "Study.exe")
+                && !Candidate("Editor FAQ", "editor.exe") && !Candidate("卸载软件", "uninst.exe")
+                && !Candidate("Editor", "vendor.helper.exe") && !Candidate("Editor", "SETLANG.EXE")
+                && !ExternalAppCatalog.IsApplicationEntry(NewPackagedEntry("Vendor.Editor_123!PAD.Troubleshooter", "", 0)));
             var browseConflict = ExternalAppEntry.FindWindowMatchIdentityConflict(new[] { projectA }, projectB);
             Verify("browse identity conflict explains why definitions cannot both be selected",
                 browseConflict == projectA

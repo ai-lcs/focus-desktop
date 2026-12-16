@@ -1424,6 +1424,53 @@ dialog .choices {
   font-size: 12px;
   margin-top: 12px;
 }
+#prefs .pref-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+#prefs .pref-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.22fr;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.pref-actions button {
+  min-height: 42px;
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: #c6f8ff09;
+}
+.pref-actions svg {
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+}
+#softwareManager {
+  background: var(--active);
+  border-color: #63f3d444;
+  color: var(--accent);
+}
+#prefs .pref-actions button:hover {
+  background: #63f3d426;
+  border-color: #63f3d47a;
+}
+.integrated #closePrefs {
+  width: auto;
+  gap: 10px;
+  padding: 0 6px;
+  margin-right: -6px;
+}
+#closePrefs kbd {
+  color: var(--dim);
+  font: 12px/18px 'Segoe UI', sans-serif;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
 #prefs #first {
   color: var(--dim);
   font-size: 13px;
@@ -1568,4 +1615,29 @@ body.native {
 }
 .native #home {
   min-height: 100dvh;
+}
+
+/* The integrated WebView keeps a constant width while the native viewport clips its left edge. */
+.integrated #sky {
+  left: 0;
+}
+.integrated #layout {
+  padding-left: 88px;
+}
+.integrated #home {
+  transform: translateX(calc((var(--rail) - 88px) / 2));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .integrated #home {
+    transition: transform 160ms ease-out;
+  }
+}
+@media (min-width: 1151px) and (max-width: 1238px) {
+  .integrated #home {
+    gap: 16px 4%;
+    width: 94%;
+  }
+}
+.integrated #prefs {
+  margin-left: calc(var(--rail) + 18px);
 }

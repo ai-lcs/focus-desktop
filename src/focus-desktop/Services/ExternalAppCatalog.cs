@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace focus_desktop.Services;
 
-public sealed record ExternalAppScanError(string Path, string Message);
+public sealed record ExternalAppScanError(string Path, string Message, bool MissingTarget = false);
 
 public sealed record ExternalAppScanResult(
     IReadOnlyList<ExternalAppEntry> Entries,
@@ -15,6 +16,9 @@ public sealed record ExternalAppScanResult(
 public static class ExternalAppCatalog
 {
     private const string AppUserModelIdMarker = "!";
+    internal const string CodexAppId = "OpenAI.Codex_2p2nqsd0c76g0!App";
+    private static readonly PropertyKey AppUserModelIdKey = new(
+        new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
     private const uint GpsDefault = 0;
     private const int StgmRead = 0;
 
@@ -43,7 +47,7 @@ public static class ExternalAppCatalog
             throw new FileNotFoundException("所选文件不存在。", fullPath);
 
         if (string.Equals(Path.GetExtension(fullPath), ".lnk", StringComparison.OrdinalIgnoreCase))
-            return ResolveShortcut(fullPath);
+            return ResolveShortcut(fullPath, scanning: false)!;
 
         if (string.Equals(Path.GetExtension(fullPath), ".exe", StringComparison.OrdinalIgnoreCase))
             return ResolveExecutable(fullPath);
@@ -63,19 +67,23 @@ public static class ExternalAppCatalog
         if (!entry.TryValidate(out var validationError))
             throw new InvalidDataException(validationError);
 
+#if INTEGRATION
+        const string reselect = "请在「设置 → 软件管理」中重新选择。";
+        if (!string.IsNullOrWhiteSpace(entry.ShortcutPath))
+#else
+        const string reselect = "请恢复原入口，或按 README 的重新配置流程更换名单。";
         if (!string.IsNullOrWhiteSpace(entry.ShortcutPath) && File.Exists(entry.ShortcutPath))
+#endif
         {
             ExternalAppEntry currentShortcut;
             try { currentShortcut = Resolve(entry.ShortcutPath); }
             catch (Exception ex)
             {
-                throw new InvalidOperationException(
-                    "原快捷方式已失效或无法解析，未启动。请恢复原快捷方式，或按 README 的重新配置流程更换名单。", ex);
+                throw new InvalidOperationException("原快捷方式已失效或无法解析，未启动。" + reselect, ex);
             }
 
             if (!IsSameFrozenLaunchDefinition(entry, currentShortcut))
-                throw new InvalidOperationException(
-                    "快捷方式的应用目标、参数或工作目录已更改，未启动。请恢复原快捷方式，或按 README 的重新配置流程更换名单。");
+                throw new InvalidOperationException("快捷方式的应用目标、参数或工作目录已更改，未启动。" + reselect);
         }
 
         if (entry.Kind == ExternalAppEntry.PackagedAppKind)
@@ -83,8 +91,7 @@ public static class ExternalAppCatalog
 
         var executable = entry.ExecutablePath!;
         if (!File.Exists(executable))
-            throw new FileNotFoundException(
-                "应用程序已不存在，未启动。请恢复应用安装；更换软件需按 README 的重新配置流程更换名单。", executable);
+            throw new FileNotFoundException("应用程序已不存在，未启动。" + reselect, executable);
 
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -159,24 +166,18 @@ public static class ExternalAppCatalog
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    var entry = ResolveShortcut(shortcut);
-                    if (!IsApplicationEntry(entry)) continue;
-                    if (!TryAddScannedEntry(entries, entry, out var identityConflict)) continue;
-                    if (identityConflict != null)
-                        errors.Add(new ExternalAppScanError(
-                            shortcut,
-                            identityConflict));
+                    var entry = ResolveShortcut(shortcut, scanning: true);
+                    if (entry != null && IsApplicationEntry(entry)) TryAddScannedEntry(entries, entry, out _);
                 }
-                catch (InvalidDataException) { /* Documents, folders and Shell utilities are not app candidates. */ }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    errors.Add(new ExternalAppScanError(shortcut, FriendlyError(ex)));
+                    errors.Add(new ExternalAppScanError(shortcut, FriendlyError(ex), ex is FileNotFoundException));
                 }
             }
         }
 
+        // App Paths also registers command aliases and internal helpers. Only offer Shell entries.
         ScanAppsFolder(entries, errors, cancellationToken);
-        ScanRegisteredApps(entries, errors, cancellationToken);
         var ordered = entries.Values
             .OrderBy(entry => entry.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase)
@@ -202,15 +203,50 @@ public static class ExternalAppCatalog
         return true;
     }
 
+    // Discovery only. Existing selections and explicit Browse requests bypass these heuristics.
+    private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private static readonly Regex NonAppName = new(
+        @"(?<![a-z0-9])(?:uninstall|driver|runtime|redistributable|help|faq|readme|documentation|dokumentation|homepage|website|tutorial|manuals?|samples?|tools for|feedback|backup|troubleshooter|shim|proxy|askpass|host|server|helper|component)(?![a-z0-9])" +
+        @"|^卸载|(?:卸载|驱动|运行库|修复|帮助|官网|官方网站|网站|教程|入门|反馈|备份|安全中心|手册)$", IgnoreCase);
+    private static readonly Regex NonAppExecutable = new(
+        @"^(?:unins(?:t|tall)?\d*|setup|vcredist)(?![a-z])|(?<![a-z0-9])(?:helper|shim|proxy|askpass|host|server|service|handler|broker|launcher)(?![a-z0-9])", IgnoreCase);
+
     internal static bool IsApplicationEntry(ExternalAppEntry entry)
     {
-        var name = entry.DisplayName.ToLowerInvariant();
-        var executable = Path.GetFileNameWithoutExtension(entry.ExecutablePath ?? "").ToLowerInvariant();
-        return !new[] { "uninstall", "卸载", "驱动", "driver", "runtime", "redistributable", "运行库", "修复", "help", "帮助" }
-            .Any(word => name.Contains(word, StringComparison.Ordinal))
-            && !new[] { "unins", "uninstall", "setup", "vcredist", "msiexec", "rundll32" }
-                .Any(word => executable.StartsWith(word, StringComparison.Ordinal))
-            && !string.Equals(executable, "focus-desktop", StringComparison.OrdinalIgnoreCase);
+        if (NonAppName.IsMatch(entry.DisplayName) ||
+            entry.DisplayName.ToLowerInvariant() is "youtube" or "单击以执行" or "反馈中心" or "sticky notes (new)")
+            return false;
+        if (entry.AppUserModelId is { } id)
+        {
+            var parts = id.Split('!', 2);
+            return !NonAppName.IsMatch(parts[^1]) && parts[0].ToLowerInvariant() is not
+                ("microsoft.windowsfeedbackhub_8wekyb3d8bbwe" or "microsoft.sechealthui_8wekyb3d8bbwe"
+                or "microsoftwindows.client.cbs_cw5n1h2txyewy" or "microsoftwindows.client.coreai_cw5n1h2txyewy"
+                or "windows.immersivecontrolpanel_cw5n1h2txyewy");
+        }
+        return entry.ExecutablePath != null && IsApplicationPath(entry.ExecutablePath);
+    }
+
+    internal static bool IsApplicationPath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (fullPath.StartsWith(windows + @"\", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var exe = Path.GetFileNameWithoutExtension(fullPath).ToLowerInvariant();
+        if (NonAppExecutable.IsMatch(exe) || exe is "focus-desktop" or "explorer" or "rundll32" or "cmd"
+            or "powershell" or "msiexec" or "setlang" or "ksomisc" or "onenotem" or "appcertui"
+            or "leasdytile" or "logi_download_assistant" or "nahimicnotifsys" or "silverlight.configuration") return false;
+
+        const string packages = @"\WindowsApps\";
+        int index = fullPath.IndexOf(packages, StringComparison.OrdinalIgnoreCase);
+        if (index < 0) return true;
+        var parts = fullPath[(index + packages.Length)..].Split('\\');
+        // Package root, or a known primary entry in a subfolder. Never offer execution aliases.
+        if (parts.Length == 2)
+            return exe is not ("winget" or "windowspackagemanagerserver" or "wt" or "xboxpcappadminserver" or "store");
+        return parts.Length == 3 && (parts[1].ToLowerInvariant() + "/" + exe) is
+            "paintapp/mspaint" or "notepad/notepad" or "snippingtool/snippingtool";
     }
 
     private static void ScanAppsFolder(IDictionary<string, ExternalAppEntry> entries,
@@ -247,7 +283,7 @@ public static class ExternalAppCatalog
                         entry = new ExternalAppEntry
                         {
                             Id = ExternalAppEntry.CreatePackagedStableId(aumid!, "", null),
-                            DisplayName = name, Kind = ExternalAppEntry.PackagedAppKind, AppUserModelId = aumid,
+                            DisplayName = PackagedName(aumid!, name), Kind = ExternalAppEntry.PackagedAppKind, AppUserModelId = aumid,
                         };
                     }
                     else continue;
@@ -272,45 +308,6 @@ public static class ExternalAppCatalog
         if (value != null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
     }
 
-    private static void ScanRegisteredApps(IDictionary<string, ExternalAppEntry> entries,
-        List<ExternalAppScanError> errors, CancellationToken cancellationToken)
-    {
-        // App Paths contains registered launchers, unlike uninstall records' DisplayIcon/UninstallString.
-        foreach (var hive in new[] { Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryHive.LocalMachine })
-        foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
-        {
-            try
-            {
-                using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view);
-                using var paths = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths");
-                if (paths == null) continue;
-                foreach (var name in paths.GetSubKeyNames())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
-                    {
-                        using var key = paths.OpenSubKey(name);
-                        var path = (key?.GetValue(null) as string)?.Trim().Trim('"');
-                        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)
-                            || !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
-                        var entry = ResolveExecutable(path);
-                        var description = FileVersionInfo.GetVersionInfo(path).FileDescription;
-                        if (!string.IsNullOrWhiteSpace(description)) entry.DisplayName = description;
-                        if (IsApplicationEntry(entry)) TryAddScannedEntry(entries, entry, out _);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        errors.Add(new ExternalAppScanError(name, ex.Message));
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                errors.Add(new ExternalAppScanError($"App Paths ({hive}/{view})", ex.Message));
-            }
-        }
-    }
-
     private static Task<T> RunOnStaAsync<T>(Func<T> operation, CancellationToken cancellationToken, string threadName)
     {
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -333,14 +330,25 @@ public static class ExternalAppCatalog
         return completion.Task;
     }
 
-    private static ExternalAppEntry ResolveShortcut(string shortcutPath)
+    private static string PackagedName(string id, string name) =>
+        id.Equals(CodexAppId, StringComparison.OrdinalIgnoreCase) && name.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase)
+            ? "Codex" : name;
+
+    private static ExternalAppEntry? ResolveShortcut(string shortcutPath, bool scanning)
     {
-        var targetParsingPath = ReadTargetParsingPath(shortcutPath);
+        var targetParsingPath = ReadShortcutProperty(shortcutPath, LinkTargetParsingPathKey);
         var (targetPath, arguments, workingDirectory) = ReadShortcutFields(shortcutPath);
         var displayName = Path.GetFileNameWithoutExtension(shortcutPath);
         if (string.IsNullOrWhiteSpace(displayName)) displayName = "未命名应用";
 
         var appUserModelId = ExtractAppUserModelId(targetParsingPath);
+        if (appUserModelId == null && string.IsNullOrWhiteSpace(targetPath) && !Path.IsPathFullyQualified(targetParsingPath ?? ""))
+        {
+            var shellId = ReadShortcutProperty(shortcutPath, AppUserModelIdKey);
+            if (scanning && shellId is "Microsoft.Windows.Explorer" or "Microsoft.Windows.ControlPanel" or "Microsoft.Windows.Shell.RunDialog")
+                return null;
+            appUserModelId = ExtractAppUserModelId(shellId);
+        }
         if (appUserModelId != null)
         {
             var packagedExpandedWorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory)
@@ -352,7 +360,7 @@ public static class ExternalAppCatalog
             return new ExternalAppEntry
             {
                 Id = ExternalAppEntry.CreatePackagedStableId(appUserModelId, arguments, packagedNormalizedWorkingDirectory),
-                DisplayName = displayName,
+                DisplayName = PackagedName(appUserModelId, displayName),
                 Kind = ExternalAppEntry.PackagedAppKind,
                 ShortcutPath = shortcutPath,
                 Arguments = arguments,
@@ -363,10 +371,17 @@ public static class ExternalAppCatalog
 
         var executable = !string.IsNullOrWhiteSpace(targetParsingPath) ? targetParsingPath : targetPath;
         if (!string.IsNullOrWhiteSpace(executable)) executable = Environment.ExpandEnvironmentVariables(executable);
+        // Known non-app links (documents, folders, Shell namespaces) are not scan errors.
+        if (scanning && (executable?.StartsWith("::{", StringComparison.Ordinal) == true ||
+            Uri.TryCreate(executable, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"))
+            return null;
         if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
             throw new InvalidDataException("快捷方式没有可识别的应用程序目标。");
         if (!string.Equals(Path.GetExtension(executable), ".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (scanning) return null;
             throw new InvalidDataException("快捷方式目标不是受支持的 .exe 应用程序。");
+        }
         executable = Path.GetFullPath(executable);
         if (!File.Exists(executable))
             throw new FileNotFoundException("快捷方式指向的应用程序不存在。", executable);
@@ -405,7 +420,7 @@ public static class ExternalAppCatalog
         };
     }
 
-    private static string? ReadTargetParsingPath(string shortcutPath)
+    private static string? ReadShortcutProperty(string shortcutPath, PropertyKey key)
     {
         var iid = PropertyStoreInterfaceId;
         var hr = SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, GpsDefault, ref iid, out var propertyStorePointer);
@@ -415,7 +430,6 @@ public static class ExternalAppCatalog
         try
         {
             propertyStore = (IPropertyStore)Marshal.GetObjectForIUnknown(propertyStorePointer);
-            var key = LinkTargetParsingPathKey;
             hr = propertyStore.GetValue(ref key, out var value);
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
             try

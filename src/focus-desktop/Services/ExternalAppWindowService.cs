@@ -129,8 +129,8 @@ public sealed class ExternalAppWindowService : IDisposable
     private static readonly PropertyKey AppModelIdPropertyKey = new(
         new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), AppModelIdPropertyId);
 
-    private readonly IReadOnlyList<ExternalAppEntry> _entries;
-    private readonly KeyboardGuardService _keyboard;
+    private volatile IReadOnlyList<ExternalAppEntry> _entries;
+    private readonly KeyboardGuardService? _keyboard;
     private readonly DockSwitchIntentGate _intents = new();
     private readonly DockLaunchRequests _launches = new();
     private readonly CancellationTokenSource _lifetime = new();
@@ -167,7 +167,7 @@ public sealed class ExternalAppWindowService : IDisposable
         }, IntPtr.Zero);
     }
 
-    public ExternalAppWindowService(IReadOnlyList<ExternalAppEntry> entries, KeyboardGuardService keyboard)
+    public ExternalAppWindowService(IReadOnlyList<ExternalAppEntry> entries, KeyboardGuardService? keyboard)
     {
         _entries = entries.OrderBy(entry => entry.Order).ToArray();
         _keyboard = keyboard;
@@ -209,6 +209,7 @@ public sealed class ExternalAppWindowService : IDisposable
     }
 
     public event Action<long, long>? ActiveExternalWindowUnavailable;
+    internal event Action? ForegroundChanged;
 
     internal string? ForegroundEntryId
     {
@@ -271,7 +272,8 @@ public sealed class ExternalAppWindowService : IDisposable
 
         try
         {
-            var window = await Task.Run(() => FindWindow(entry), _lifetime.Token).ConfigureAwait(false);
+            var window = await Task.Run(() => _intents.IsCurrent(intent) ? FindWindow(entry) : IntPtr.Zero,
+                _lifetime.Token).ConfigureAwait(false);
             if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
             if (window == IntPtr.Zero)
             {
@@ -345,6 +347,24 @@ public sealed class ExternalAppWindowService : IDisposable
 
     public void CancelRequests() => _intents.Cancel();
 
+#if INTEGRATION
+    // 切换软件名单时保留已发出的启动请求，避免慢启动期间重新排序导致重复启动。
+    internal void UpdatePreviewEntries(IReadOnlyList<ExternalAppEntry> entries)
+    {
+        CancelRequests();
+        lock (_windowStateGate)
+        {
+            Interlocked.Increment(ref _foregroundEventVersion);
+            _entries = entries;
+            _knownWindows.Clear();
+            _recentWindows.Clear();
+            _activeOwnerChain.Clear();
+            _activeEntryId = null;
+            _activeWindowRevision++;
+        }
+    }
+#endif
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -390,6 +410,19 @@ public sealed class ExternalAppWindowService : IDisposable
     private IntPtr FindWindow(ExternalAppEntry entry, IntPtr preferred = default, bool includeMinimized = true)
     {
         var processCache = new Dictionary<uint, ExternalWindowIdentity>();
+#if INTEGRATION
+        // 再次切换时只复核上次使用的窗口，句柄复用、弹窗禁用或身份变化仍走完整枚举。
+        var recent = preferred;
+        if (recent == IntPtr.Zero)
+        {
+            lock (_windowStateGate) _recentWindows.TryGetValue(entry.Id, out recent);
+        }
+        if (recent != IntPtr.Zero && IsWindowVisible(recent) && IsWindowEnabled(recent)
+            && !IsCloaked(recent) && IsEligibleWindow(recent) && (includeMinimized || !IsIconic(recent))
+            && TryGetOwnerChain(recent, entry, processCache, out var chain, out _)
+            && MatchesOwnerChain(entry, chain))
+            return recent;
+#endif
         var candidates = new List<(IntPtr Handle, bool Modal, bool Recent, bool Minimized, List<IntPtr> Chain)>();
         EnumWindows((hwnd, _) =>
         {
@@ -482,6 +515,7 @@ public sealed class ExternalAppWindowService : IDisposable
         try
         {
             HandleWinEvent(hook, eventType, hwnd, objectId, childId, eventThread, eventTime, foregroundVersion);
+            if (eventType == EventSystemForeground && !_disposed) ForegroundChanged?.Invoke();
         }
         catch (Exception ex)
         {
@@ -619,11 +653,12 @@ public sealed class ExternalAppWindowService : IDisposable
                 unavailableRevision = ++_activeWindowRevision;
             }
             ActiveExternalWindowUnavailable?.Invoke(unavailableRevision, intent);
+            ForegroundChanged?.Invoke();
         });
     }
 
     private void PublishKnownWindowsLocked() =>
-        _keyboard.ReplaceAllowedExternalWindows(_knownWindows.ToArray());
+        _keyboard?.ReplaceAllowedExternalWindows(_knownWindows.ToArray());
 
     private void RecordForegroundWindow(ExternalAppEntry entry, IntPtr hwnd)
     {
