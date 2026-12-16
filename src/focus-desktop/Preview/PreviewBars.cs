@@ -300,9 +300,9 @@ internal sealed class PreviewBars
         var title = Label(name, 13);
         title.MaxWidth = 175;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var open = ActionButton(title, name, "tab", id);
+        var open = ActionButton(title, name, id == "files" ? "fileList" : "tab", id);
         open.Foreground = active ? Accent : Dim;
-        AutomationProperties.SetAutomationId(open, "tab_" + id);
+        AutomationProperties.SetAutomationId(open, id == "files" ? "fileList" : "tab_" + id);
         var row = Row(open);
         if (id != "files") row.Children.Add(ActionButton(Icon("x", 14), "关闭 " + name, "close", id, 4));
         return new Border { Child = row, CornerRadius = new CornerRadius(7),

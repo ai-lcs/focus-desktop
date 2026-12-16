@@ -5,7 +5,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using focus_desktop.Services;
+using FirstLoad = focus_desktop.Services.WebTabService.FirstLoad;
 using Forms = System.Windows.Forms;
 using Tab = focus_desktop.Services.WebTabService.TabInfo;
 
@@ -23,6 +25,13 @@ public partial class MainWindow
         Visibility = Visibility.Collapsed
     };
     private readonly Dictionary<string, SiteCatalog.SiteDef> _siteTabs = new();
+    private string _readingTab = "files";
+    private readonly TextBlock _opening = new()
+    {
+        FontSize = 16, Foreground = Brushes.White, MaxWidth = 480,
+        TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap
+    };
+    private readonly Button _retryTab = new() { Content = "重新打开", Margin = new Thickness(0, 18, 0, 0) };
 
     private void InitSites(AppSettings cfg)
     {
@@ -43,6 +52,21 @@ public partial class MainWindow
 
     private void InitNavigation(Action settings)
     {
+        _retryTab.Style = (Style)FindResource("NavBtn");
+        _retryTab.HorizontalAlignment = HorizontalAlignment.Center;
+        _retryTab.Click += (_, _) =>
+        {
+            var tab = NavigationTabs.FirstOrDefault(t => t.Id == _activeTab);
+            if (tab?.ContentState != FirstLoad.Failed || tab.View == null) return;
+            tab.ContentState = FirstLoad.Loading;
+            DisplayTab(tab);
+            tab.View.CoreWebView2.Navigate(tab.InitialUrl);
+        };
+        WebHost.Children.Insert(0, new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _opening, _retryTab }
+        });
         SystemControlsHost.Child = null;
         var power = (StackPanel)TopPower.Parent;
         TopPower.FontSize = 12;
@@ -50,18 +74,20 @@ public partial class MainWindow
         _bars = new PreviewBars((action, id) =>
         {
 #if DESKTOP_ALPHA
-            if (DesktopNavigationDetached && action is "back" or "tab" or "close" or "add" or "settings" or "exit")
+            if (DesktopNavigationDetached && action is "back" or "tab" or "fileList" or "close" or "add" or "settings" or "exit")
             {
                 _softwareWindows?.CancelRequests();
                 _activeSoftware = "";
                 ReturnToFocusDesk();
                 DrawNavigation();
+                OnNavigationChanged();
             }
 #endif
             switch (action)
             {
                 case "back": ActivateTab("home"); break;
-                case "tab": ActivateTab(id); break;
+                case "tab": ActivateTab(id == "files" ? _readingTab : id); break;
+                case "fileList": ActivateTab("files"); break;
                 case "close": CloseTabById(id); break;
                 case "add": ShowNewTabMenu(); break;
                 case "settings": settings(); break;
@@ -224,15 +250,53 @@ public partial class MainWindow
     private void CloseTabById(string id)
     {
         if (id is "home" or "files" || _web == null) return;
+        var index = NavigationTabs.TakeWhile(t => t.Id != id).Count();
         if (!_web.CloseTab(id)) return;
         bool site = _siteTabs.Remove(id);
         if (site) _bars.ForgetSiteIcon(id);
-        // 与 A2 一致，关闭网页不自动访问相邻的未加载站点。
-        if (_activeTab == id) ActivateTab(site ? "home" : "files");
-        else DrawNavigation();
+        if (_readingTab == id) _readingTab = "files";
+        if (_activeTab != id) { DrawNavigation(); return; }
+        // Prefer a loaded neighbour without opening unvisited sites.
+        var next = _web.Tabs.Skip(index).Concat(_web.Tabs.Take(index).Reverse())
+            .FirstOrDefault(t => IsFile(t) != site && t.View != null && t.ContentState == FirstLoad.Ready);
+        ActivateTab(next?.Id ?? (site ? "home" : "files"));
     }
 
-    private void Nav_Files_Click(object sender, RoutedEventArgs e) => ActivateTab("files");
+    private void Nav_Files_Click(object sender, RoutedEventArgs e) => ActivateTab(_readingTab);
+
+    private void TrackFirstLoad(Tab tab)
+    {
+        var view = tab.View!;
+        var core = view.CoreWebView2;
+        tab.ContentState = FirstLoad.Loading;
+        if (_activeTab == tab.Id) DisplayTab(tab);
+        ulong navigation = 0;
+        bool errorPage = false;
+        core.NavigationStarting += (_, e) => { navigation = e.NavigationId; errorPage = false; };
+        core.ContentLoading += (_, e) => { if (e.NavigationId == navigation) errorPage = e.IsErrorPage; };
+        core.DOMContentLoaded += (_, e) => Finish(e.NavigationId, !errorPage);
+        core.NavigationCompleted += (_, e) => Finish(e.NavigationId, e.IsSuccess);
+
+        void Finish(ulong id, bool success)
+        {
+            if (_closed || tab.View != view || tab.ContentState != FirstLoad.Loading || id != navigation) return;
+            tab.ContentState = success ? FirstLoad.Ready : FirstLoad.Failed;
+            if (tab.Id == _activeTab) DisplayTab(tab);
+        }
+    }
+
+    private void DisplayTab(Tab tab)
+    {
+        bool ready = tab.View != null && tab.ContentState == FirstLoad.Ready;
+        WfHost.Visibility = ready ? Visibility.Visible : Visibility.Hidden;
+        _opening.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        bool failed = tab.View != null && tab.ContentState == FirstLoad.Failed;
+        _retryTab.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        if (ready) return;
+        _opening.Text = failed
+            ? $"无法打开「{tab.Title}」\n" + (IsFile(tab) ? "请检查文件是否仍在学习目录中。" : "请检查网络连接或稍后重试。")
+            : $"正在打开「{tab.Title}」…";
+    }
 
     private async void ActivateTab(string id)
     {
@@ -242,9 +306,11 @@ public partial class MainWindow
         SetSoftwareNotice("");
         long request = ++_selection;
         _activeTab = id;
+        if (id == "files" || tab != null && IsFile(tab)) _readingTab = id;
         HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Collapsed;
         FilesView.Visibility = id == "files" ? Visibility.Visible : Visibility.Collapsed;
-        WebHost.Visibility = tab?.View != null ? Visibility.Visible : Visibility.Collapsed;
+        if (tab != null) DisplayTab(tab);
+        WebHost.Visibility = tab != null ? Visibility.Visible : Visibility.Collapsed;
         _web?.Activate(tab?.Id);
         DrawNavigation();
         OnNavigationChanged();
@@ -254,7 +320,7 @@ public partial class MainWindow
         {
             await _web!.EnsureTabAsync(id, _hostPanel!);
             if (request != _selection || !_web.Tabs.Contains(tab)) return;
-            WebHost.Visibility = Visibility.Visible;
+            DisplayTab(tab);
             _web.Activate(id);
         }
         catch (Exception ex)
@@ -294,7 +360,7 @@ public partial class MainWindow
             int index = key == Key.Tab
                 ? (order.IndexOf(TopTab) + (shift ? -1 : 1) + order.Count) % order.Count
                 : key - Key.D1;
-            if (index < order.Count) ActivateTab(order[index]);
+            if (index < order.Count) ActivateTab(order[index] == "files" ? _readingTab : order[index]);
         });
         return true;
     }

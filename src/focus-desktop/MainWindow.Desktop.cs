@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         var label = new TextBlock
         {
-            Text = "登录准备    请先打开需要的网站并登录，准备好后再进入专注桌面。",
+            Text = "登录准备    现在可以登录网站或直接退出。首次进入成功后，下次启动会自动进入专注桌面。",
             Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, 0, 16, 0)
         };

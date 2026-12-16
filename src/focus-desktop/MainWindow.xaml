@@ -158,9 +158,54 @@
 
             <!-- 学习文件 -->
             <Grid x:Name="FilesView" Visibility="Collapsed" Margin="24">
+                <Grid.Resources>
+                    <SolidColorBrush x:Key="PanelBrush" Color="#83162E42"/>
+                    <SolidColorBrush x:Key="BorderBrush" Color="#354C6176"/>
+                    <SolidColorBrush x:Key="AccentSoft" Color="#204CDBC9"/>
+                    <SolidColorBrush x:Key="MutedBrush" Color="#B2CBDA"/>
+                    <Style x:Key="FileNav" TargetType="Button" BasedOn="{StaticResource NavBtn}">
+                        <Setter Property="Padding" Value="14,7"/>
+                        <Setter Property="FontSize" Value="13"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                    <Style TargetType="ScrollBar">
+                        <Setter Property="Width" Value="10"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ScrollBar">
+                                    <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                                        <Track.DecreaseRepeatButton>
+                                            <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/>
+                                        </Track.DecreaseRepeatButton>
+                                        <Track.Thumb>
+                                            <Thumb>
+                                                <Thumb.Template>
+                                                    <ControlTemplate TargetType="Thumb">
+                                                        <Border Background="#669BC6D5" CornerRadius="3" Margin="2,0"/>
+                                                    </ControlTemplate>
+                                                </Thumb.Template>
+                                            </Thumb>
+                                        </Track.Thumb>
+                                        <Track.IncreaseRepeatButton>
+                                            <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/>
+                                        </Track.IncreaseRepeatButton>
+                                    </Track>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Grid.Resources>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
@@ -169,29 +214,76 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Button Content="← 返回" Grid.Column="0" Style="{StaticResource NavBtn}" Padding="14,6" FontSize="13"
+                    <Button x:Name="FilesBack" Content="← 上一级" Grid.Column="0" Style="{StaticResource FileNav}"
                             Click="Files_Back_Click"/>
-                    <Button Content="🏠 根目录" Grid.Column="1" Style="{StaticResource NavBtn}" Padding="14,6" FontSize="13" Margin="8,0,0,0"
+                    <Button x:Name="FilesRoot" Content="根目录" Grid.Column="1" Style="{StaticResource FileNav}" Margin="8,0,0,0"
                             Click="Files_Root_Click"/>
-                    <TextBlock x:Name="FilesPath" Grid.Column="2" Text="…" FontSize="13" FontFamily="Consolas"
+                    <TextBlock x:Name="FilesPath" Grid.Column="2" FontSize="13"
                                VerticalAlignment="Center" Margin="14,0"
                                Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
-                    <TextBox x:Name="SearchBox" Grid.Column="3" Width="200" FontSize="14" Padding="8,6"
-                             VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged"
-                             Background="{DynamicResource PanelBrush}"
-                             Foreground="{DynamicResource FgBrush}"
-                             BorderBrush="{DynamicResource BorderBrush}"/>
+                    <Grid Grid.Column="3" Width="200">
+                        <Border CornerRadius="8" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                Background="{DynamicResource PanelBrush}"/>
+                        <TextBox x:Name="SearchBox" AutomationProperties.Name="搜索当前目录" FontSize="14" Padding="8,6"
+                                 VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged"
+                                 Background="Transparent" BorderThickness="0" CaretBrush="#63F3D4"
+                                 Foreground="{DynamicResource FgBrush}"/>
+                        <TextBlock Text="搜索当前目录" IsHitTestVisible="False" Margin="11,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                 </Grid>
                 <ListBox x:Name="FileList" Grid.Row="1" Background="Transparent"
                          BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          VirtualizingStackPanel.IsVirtualizing="True"
                          VirtualizingStackPanel.VirtualizationMode="Recycling">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ScrollViewer x:Name="FilesScroll" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <ItemsPresenter/>
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Button Click="FileRow_Click" Cursor="Hand" ToolTip="{Binding Name}"
+                                    AutomationProperties.Name="{Binding Name}" Foreground="{DynamicResource FgBrush}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Row" Background="Transparent" Padding="10,8" CornerRadius="8">
+                                            <ContentPresenter/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                                <DockPanel>
+                                    <TextBlock Text="{Binding Icon}" Foreground="#79DFD2" FontSize="18" Width="32"/>
+                                    <TextBlock Text="{Binding Name}" FontSize="14" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
                             <Setter Property="Padding" Value="0"/>
                             <Setter Property="Margin" Value="0"/>
                             <Setter Property="Background" Value="Transparent"/>
-                            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
@@ -202,6 +294,7 @@
                         </Style>
                     </ListBox.ItemContainerStyle>
                 </ListBox>
+                <TextBlock x:Name="FilesStatus" Grid.Row="2" Margin="10,8" FontSize="13" TextWrapping="Wrap"/>
             </Grid>
 
             <!-- WebView 宿主 -->

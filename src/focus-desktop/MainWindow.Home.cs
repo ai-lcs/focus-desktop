@@ -43,7 +43,7 @@ public partial class MainWindow
 #if DESKTOP_ALPHA
         Title = "Focus Desk · 3.0 Alpha";
 #else
-        Title = "Focus Desk · 3.0 集成预览 · 5A 无锁";
+        Title = "Focus Desk · 3.0 集成预览 · 5B/C 无锁";
 #endif
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
@@ -73,20 +73,24 @@ public partial class MainWindow
         Grid.SetRowSpan(_bars.Sidebar, 2);
         Grid.SetColumn(_fileStrip, 1);
         Grid.SetRow(_fileStrip, 1);
-        foreach (var child in new FrameworkElement[] { content, BlockedBar })
-        {
-            Grid.SetRow(child, 2);
-            Grid.SetColumn(child, 1);
-        }
+        Grid.SetRow(content, 2);
+        Grid.SetColumn(content, 1);
+        // A WPF overlay cannot cover a WebView2 child HWND. Reserve a row for notices.
+        MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(BlockedBar, 3);
+        Grid.SetColumn(BlockedBar, 1);
+        BlockedBar.Margin = new Thickness(8, 4, 8, 4);
+        BlockedText.TextWrapping = TextWrapping.Wrap;
         MainLayout.Children.Add(_bars.Header);
         MainLayout.Children.Add(_bars.Sidebar);
         MainLayout.Children.Add(_fileStrip);
         MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(_softwareNotice, 3);
+        Grid.SetRow(_softwareNotice, 4);
         Grid.SetColumnSpan(_softwareNotice, 2);
         MainLayout.Children.Add(_softwareNotice);
         _softwareEntries = cfg.ExternalApps?.OrderBy(x => x.Order).ToArray() ?? [];
         _web.ViewCreated += TrackSiteIcon;
+        _web.ViewCreated += TrackFirstLoad;
         RegisterNavigationSites();
         HomeView.Children.Clear();
         HomeView.ColumnDefinitions.Clear();
@@ -299,6 +303,7 @@ public partial class MainWindow
         _homeReady = false;
         _web!.BrowserExited -= OnBrowserExited;
         _web.ViewCreated -= TrackSiteIcon;
+        _web.ViewCreated -= TrackFirstLoad;
         ReleaseSoftware();
         _bars.DisposeIcons();
         _web.Unresponsive -= PromptForReload;
@@ -441,7 +446,13 @@ public partial class MainWindow
                 case "import":
                     await Dispatcher.Yield();
                     if (view != _homeView) return;
-                    await _appearance.ImportAsync(this);
+                    try { await _appearance.ImportAsync(this); }
+                    catch (Exception ex) when (ex is InvalidDataException or FormatException or EndOfStreamException or NotSupportedException)
+                    {
+                        if (view == _homeView) PostHome(new { type = "error", message = ex is InvalidDataException
+                            ? ex.Message : "无法读取这张照片，请换一张静态图片。" });
+                        return;
+                    }
                     break;
                 case "remove": _appearance.Remove(); break;
                 case "photoFailed": _appearance.PhotoFailed(m.GetProperty("photoUrl").GetString() ?? ""); break;

@@ -6,6 +6,7 @@
   const task = $('task');
   const photo = $('photo');
   let seq = 0, state, options, goalId = 0, appearanceId = 0, composing = false, toast;
+  let lastGoal = '', failedPhoto = '';
 
   function send(type, payload = {}) {
     bridge.postMessage({ type, id: ++seq, token, ...payload });
@@ -73,15 +74,21 @@
       ['准备专注', '专注中', '小憩', '长憩'][s.phase];
     $('remaining').textContent = fmt(s.remaining);
     document.querySelector('.arc').setAttribute('stroke-dasharray', 100 * s.remaining / s.duration + ' 100');
-    $('cycles').innerHTML = Array.from({ length: Math.min(12, s.cycles) },
-      (_, i) => '<i class="' + (i <= s.round % s.cycles ? 'lit' : '') + '"></i>').join('');
-    $('cycles').title = '已完成 ' + s.round + ' 轮，每 ' + s.cycles + ' 轮长休息';
+    const cycles = $('cycles');
+    const current = ((s.phase > 1 ? s.round - 1 : s.round) % s.cycles) + 1;
+    if (cycles.childElementCount !== s.cycles || +cycles.dataset.current !== current) {
+      cycles.dataset.current = current;
+      cycles.innerHTML = Array.from({ length: s.cycles },
+        (_, i) => '<i class="' + (i < current ? 'lit' : '') + '"></i>').join('');
+    }
+    cycles.title = '已完成 ' + s.round + ' 轮，每 ' + s.cycles + ' 轮长休息';
     $('hard').setAttribute('aria-checked', s.hard);
     $('reset').hidden = !s.phase;
     $('start').disabled = $('reset').disabled = $('hard').disabled = s.locked;
     $('start').dataset.state = s.running && !s.locked ? 'pause' : '';
-    $('start').innerHTML = s.locked ? icon('lock') + '专注中' : s.running ? icon('pause') + '暂停' :
-      icon('play') + (s.phase ? '继续' : '开始专注');
+    const label = s.locked ? '专注中' : s.running ? '暂停' : s.phase ? '继续' : '开始专注';
+    if (!s.preparing && $('start').textContent !== label)
+      $('start').innerHTML = icon(s.locked ? 'lock' : s.running ? 'pause' : 'play') + label;
     for (const b of $('modes').children) {
       b.classList.toggle('chosen', +b.dataset.min === s.work);
       b.disabled = s.running || s.locked;
@@ -112,21 +119,26 @@
 
   function renderGoal(done) {
     $('done').disabled = !task.value.trim();
+    if ($('done').getAttribute('aria-pressed') === String(done) && $('done').firstElementChild) return;
     $('done').setAttribute('aria-pressed', done);
     $('done').innerHTML = icon(done ? 'check' : 'circle');
     $('done').title = done ? '取消完成' : '标记完成';
   }
   function saveGoal(done) {
+    lastGoal = task.value;
     renderGoal(done);
     goalId = send('goal', { goal: task.value, done });
+  }
+  function goalEdited() {
+    if (task.value !== lastGoal) saveGoal(false);
   }
   task.addEventListener('compositionstart', () => (composing = true));
   task.addEventListener('compositionend', () => {
     composing = false;
-    saveGoal(false);
+    goalEdited();
   });
   task.oninput = (e) => {
-    if (!composing && !e.isComposing) saveGoal(false);
+    if (!composing && !e.isComposing) goalEdited();
   };
   task.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing && !composing && e.keyCode !== 229) task.blur();
@@ -166,10 +178,13 @@
   }
   function change(patch) {
     appearance({ ...options, ...patch });
+    $('saveStatus').textContent = '正在保存…';
     appearanceId = send('appearance', { appearance: options });
   }
   photo.onerror = () => {
-    if (options.photoUrl) send('photoFailed', { photoUrl: options.photoUrl });
+    if (!options.photoUrl) return;
+    failedPhoto = options.photoUrl;
+    send('photoFailed', { photoUrl: failedPhoto });
   };
   for (const key of ['frost', 'shade']) $(key).oninput = (e) => change({ [key]: +e.target.value });
   for (const key of ['showTask', 'showQuote']) $(key).onclick = () => change({ [key]: !options[key] });
@@ -219,10 +234,20 @@
       if (first) $('saveStatus').textContent = software.title;
     }
     if (!composing && s.ack >= goalId) {
+      lastGoal = s.goal;
       if (task.value !== s.goal) task.value = s.goal;
       renderGoal(s.done);
     }
-    if (s.ack >= appearanceId && JSON.stringify(options) !== JSON.stringify(s.appearance)) appearance(s.appearance);
+    if (s.ack >= appearanceId) {
+      const matches = JSON.stringify(options) === JSON.stringify(s.appearance);
+      if (failedPhoto && failedPhoto === options.photoUrl && !s.appearance.photoUrl) {
+        $('saveStatus').textContent = '照片无法显示，已移除。';
+        failedPhoto = '';
+      } else if ((appearanceId && matches) || (options && options.photoUrl !== s.appearance.photoUrl))
+        $('saveStatus').textContent = '外观已保存到本机。';
+      appearanceId = 0;
+      if (!matches) appearance(s.appearance);
+    }
     if (first) requestAnimationFrame(() => {
       document.body.inert = false;
       send('painted');

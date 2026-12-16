@@ -110,6 +110,7 @@ public partial class MainWindow
         _activeSoftware = current;
         if (current != "") SetSoftwareNotice("");
         DrawNavigation();
+        OnNavigationChanged();
     }
 
     private void SetSoftwareNotice(string text)
@@ -145,7 +146,7 @@ public partial class MainWindow
             var activation = windows.ActivateAsync(entry, intent);
             if (await Task.WhenAny(activation, Task.Delay(450)) != activation && windows.IsCurrentIntent(intent)
                 && _activeSoftware != id)
-                SetSoftwareNotice($"正在打开 {entry.DisplayName}…");
+                SetSoftwareNotice($"正在打开 {entry.DisplayName}…  可切回网页或文件，软件会继续启动。");
             var result = await activation;
             if (!windows.IsCurrentIntent(intent) || result.Superseded) return;
 #if DESKTOP_ALPHA

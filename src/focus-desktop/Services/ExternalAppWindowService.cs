@@ -350,6 +350,10 @@ public sealed class ExternalAppWindowService : IDisposable
         {
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
             if (!IsWindow(hwnd)) return new ActivationAttempt(false, false, "应用窗口已关闭。可以再次点击重试。");
+#if INTEGRATION
+            if (!IsWindowEnabled(hwnd))
+                return new ActivationAttempt(false, false, "应用正在等待对话框操作，请先处理弹窗后重试。");
+#endif
 #if DESKTOP_ALPHA
             // FitAsync captures the original minimized placement before requesting restore.
             if ((Viewport == null || GetWindow(hwnd, GwOwner) != IntPtr.Zero) && IsIconic(hwnd))
@@ -491,6 +495,10 @@ public sealed class ExternalAppWindowService : IDisposable
             if (!MatchesOwnerChain(entry, identities)) return true;
 
             var modal = HasDisabledOwner(hwnd);
+#if INTEGRATION
+            // A nested save or confirmation dialog can disable another owned dialog.
+            modal &= IsWindowEnabled(hwnd);
+#endif
             bool recent;
             lock (_windowStateGate)
                 recent = hwnd == preferred

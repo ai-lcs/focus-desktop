@@ -24,6 +24,10 @@ public sealed class WebTabService : IDisposable
     private readonly List<TabInfo> _tabs = new();
     private readonly string _profileDir;
 
+#if INTEGRATION
+    internal enum FirstLoad { Loading, Ready, Failed }
+#endif
+
     /// <summary>Tab 元数据（懒加载：View 可能为 null 直到 EnsureTabAsync）。</summary>
     public sealed class TabInfo(string id, string title, string initialUrl)
     {
@@ -33,6 +37,9 @@ public sealed class WebTabService : IDisposable
         public WebView? View { get; internal set; }
         internal WebView? PendingView;
         internal TaskCompletionSource<TabInfo>? Creation;
+#if INTEGRATION
+        internal FirstLoad ContentState;
+#endif
     }
 
     private TabInfo? _active;
@@ -313,10 +320,10 @@ public sealed class WebTabService : IDisposable
         core.WebResourceRequested += async (_, e) =>
         {
             if (!IsLocalText(e.Request.Uri)) return;
-            var path = new Uri(e.Request.Uri).LocalPath;
+            var uri = new Uri(e.Request.Uri);
             using var deferral = e.GetDeferral();
             string html;
-            try { html = await Task.Run(() => TextPreview.Render(path, cfg.StudyFolder)); }
+            try { html = await Task.Run(() => TextPreview.Render(uri.LocalPath, cfg.StudyFolder, uri.Query == "?full=1")); }
             catch (Exception ex) { html = TextPreview.Error(ex); }
             try
             {

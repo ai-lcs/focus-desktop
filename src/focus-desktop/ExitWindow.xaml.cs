@@ -81,9 +81,9 @@ public partial class ExitWindow : Window
         if (Owner is not MainWindow main) return;
         SessionStatus.Visibility = Visibility.Visible;
         var elapsed = main.FocusElapsed;
-        var remaining = main.CurrentSession.Snapshot().Remaining;
+        var remaining = (int)Math.Ceiling(main.CurrentSession.Snapshot().Remaining.TotalSeconds);
         SessionStatus.Text = HardFocus.BlocksExitInput(_previewMode)
-            ? $"硬性专注    /    剩余 {(int)remaining.TotalMinutes:00}:{remaining.Seconds:00}"
+            ? $"硬性专注    /    剩余 {remaining / 60:00}:{remaining % 60:00}"
             : $"本次专注    /    {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
     }
 #endif

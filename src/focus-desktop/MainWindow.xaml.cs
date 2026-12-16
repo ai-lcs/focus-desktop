@@ -183,6 +183,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             ++_selection;
+            ++_filesRenderSeq;
             _systemControls.Dispose();
             _clock.Stop();
             _timer.Stop();
@@ -387,8 +388,7 @@ public partial class MainWindow : Window
 
 #endif
         // 提交后当轮刷新非站点面（截图实锤：文件页路径停在默认 Documents\Focus、专注语停在旧值）
-        _filesRoot = cfg.StudyFolder;
-        _currentDir = _filesRoot;
+        ResetFilesRoot(cfg.StudyFolder);
         FocusQuote.Text = cfg.FocusQuote;
         PomoControl.LoadConfig(cfg); // 番茄钟参数（v1.0.2 审计补：与站点/专注语同轮应用）
         if (_activeTab == "files") RenderFiles(); // 当前正停在文件页时立即重渲染
@@ -1051,157 +1051,134 @@ public partial class MainWindow : Window
 
     // ---------------- 文件浏览 ----------------
 
-    private void Files_Root_Click(object sender, RoutedEventArgs e) { _currentDir = _filesRoot; RenderFiles(); }
+    private sealed record FileRow(string Icon, string Name, string Path, bool IsDir);
+    private readonly Stack<(string Dir, string Query, double Offset)> _fileParents = new();
+    private int _filesRenderSeq;
+    private const int FileLimit = 2000;
+
+    private ScrollViewer? FilesScroll => FileList.Template.FindName("FilesScroll", FileList) as ScrollViewer;
+
+    private void Files_Root_Click(object sender, RoutedEventArgs e)
+    {
+        _fileParents.Clear();
+        ShowDirectory(_filesRoot, "", 0);
+    }
+
     private void Files_Back_Click(object sender, RoutedEventArgs e)
     {
-        var parent = Path.GetDirectoryName(_currentDir);
-        if (parent != null && IsUnderRoot(parent)) { _currentDir = parent; RenderFiles(); }
+        if (_fileParents.TryPop(out var parent))
+            ShowDirectory(parent.Dir, parent.Query, parent.Offset);
     }
 
-    private bool IsUnderRoot(string dir)
+    private void FileRow_Click(object sender, RoutedEventArgs e)
     {
-        var root = Path.GetFullPath(_filesRoot).TrimEnd('\\', '/');
-        var d = Path.GetFullPath(dir).TrimEnd('\\', '/');
-        return d == root || d.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (sender is not WpfButton { DataContext: FileRow row }) return;
+        if (!row.IsDir) { OpenFile(row.Path); return; }
+
+        _fileParents.Push((_currentDir, SearchBox.Text, FilesScroll?.VerticalOffset ?? 0));
+        ShowDirectory(row.Path, "", 0);
     }
 
-    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RenderFiles();
+    private void ResetFilesRoot(string root)
+    {
+        ++_filesRenderSeq;
+        _filesRoot = _currentDir = root;
+        _fileParents.Clear();
+        SetFileQuery("");
+        FileList.ItemsSource = null;
+    }
 
-    private int _filesRenderSeq; // 异步枚举版本号：旧结果到达时丢弃（防搜索键连打错位）
+    private void ShowDirectory(string dir, string query, double offset)
+    {
+        _currentDir = dir;
+        SetFileQuery(query);
+        LoadFiles(offset);
+    }
 
-    private async void RenderFiles()
+    private void SetFileQuery(string query)
+    {
+        SearchBox.TextChanged -= SearchBox_TextChanged;
+        SearchBox.Text = query;
+        SearchBox.TextChanged += SearchBox_TextChanged;
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => LoadFiles(0, debounce: true);
+
+    private void RenderFiles() => LoadFiles(FileList.ItemsSource == null ? 0 : FilesScroll?.VerticalOffset ?? 0);
+
+    private async void LoadFiles(double offset, bool debounce = false)
     {
         var seq = ++_filesRenderSeq;
-        FilesPath.Text = _currentDir;
-        if (!Directory.Exists(_filesRoot))
+        var dir = _currentDir;
+        var root = _filesRoot;
+        var keyword = SearchBox.Text.Trim();
+        FilesPath.Text = _fileParents.Count == 0 ? "学习文件" : "学习文件  /  " + Path.GetRelativePath(root, dir).Replace("\\", "  /  ");
+        FilesPath.ToolTip = dir;
+        FilesBack.IsEnabled = _fileParents.Count > 0;
+        FileList.ItemsSource = null;
+        FilesStatus.Foreground = (Brush)FilesView.FindResource("MutedBrush");
+        FilesStatus.Text = debounce ? "搜索中…" : "读取中…";
+        if (debounce)
         {
-            FileList.Items.Clear();
-            // 配置已冻结（v1.0.0 Public）：学习目录在首配向导一次定型，运行期不可改。
-            // 目录缺失按配置状态分流指引——configured 用户只能重装重配；向导/legacy 沿用旧文案。
-            var frozen = AppSettings.LoadOrDefault().IsConfigured();
-            FileList.Items.Add(new TextBlock
-            {
-                Text = frozen
-                    ? $"学习目录不存在：{_filesRoot}\n配置已冻结（首配一次定型）。请在原路径重建该文件夹，或重装应用重新配置。"
-                    : $"学习目录不存在：{_filesRoot}\n请回到向导重新指定学习目录。",
-                Foreground = (Brush)FindResource("DangerBrush"),
-                FontSize = 14,
-                TextWrapping = TextWrapping.Wrap,
-            });
-            return;
+            await Task.Delay(200);
+            if (seq != _filesRenderSeq) return;
         }
 
-        var keyword = SearchBox.Text.Trim();
-        var dir = _currentDir;
-
-        // 列表区立即显示"读取中"（不阻塞 UI 线程）
-        FileList.Items.Clear();
-        var loading = new TextBlock { Text = "读取中…", Foreground = (Brush)FindResource("MutedBrush"), FontSize = 13, Margin = new Thickness(4, 6, 0, 0) };
-        FileList.Items.Add(loading);
-
-        (List<(string Icon, string Name, string Path, bool IsDir)> rows, string? err, bool truncated) result;
+        List<FileRow> rows;
         try
         {
-            // 目录枚举移后台线程（大目录/网络盘不卡 UI）；只算数据，控件回 UI 线程建
-            result = await System.Threading.Tasks.Task.Run(() =>
-            {
-                var rows = new List<(string, string, string, bool)>();
-                IEnumerable<string> dEnum, fEnum;
-                try
-                {
-                    dEnum = Directory.EnumerateDirectories(dir);
-                    fEnum = Directory.EnumerateFiles(dir);
-                }
-                catch (Exception ex)
-                {
-                    return (rows, ex.Message, false);
-                }
-                if (keyword.Length > 0)
-                {
-                    dEnum = dEnum.Where(d => Path.GetFileName(d).Contains(keyword, StringComparison.OrdinalIgnoreCase));
-                    fEnum = fEnum.Where(f => Path.GetFileName(f).Contains(keyword, StringComparison.OrdinalIgnoreCase));
-                }
-
-                const int cap = 2000;
-                var dirList = dEnum.OrderBy(d => Path.GetFileName(d)).Take(cap + 1).ToList();
-                var fileList = fEnum.OrderBy(f => Path.GetFileName(f)).Take(cap + 1).ToList();
-                var truncated = dirList.Count + fileList.Count > cap;
-
-                var dirTake = Math.Min(dirList.Count, cap);
-                foreach (var d in dirList.Take(dirTake))
-                    rows.Add(("📁", Path.GetFileName(d), d, true));
-                var fileTake = Math.Min(fileList.Count, cap - dirTake);
-                foreach (var f in fileList.Take(fileTake))
-                {
-                    var ext = Path.GetExtension(f).ToLowerInvariant();
-                    var icon = ext switch
-                    {
-                        ".pdf" => "📕",
-                        ".doc" or ".docx" or ".wps" => "📘",
-                        ".ppt" or ".pptx" => "📙",
-                        ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" => "🖼️",
-                        ".txt" or ".md" => "📄",
-                        _ => "📄",
-                    };
-                    rows.Add((icon, Path.GetFileName(f), f, false));
-                }
-                return (rows, (string?)null, truncated);
-            });
+            rows = await Task.Run(() => EnumerateFiles(dir, root, keyword));
         }
         catch (Exception ex)
         {
             if (seq != _filesRenderSeq) return;
-            FileList.Items.Clear();
-            FileList.Items.Add(new TextBlock { Text = $"无法读取目录：{ex.Message}", Foreground = (Brush)FindResource("DangerBrush") });
+            FilesStatus.Foreground = (Brush)FindResource("DangerBrush");
+            FilesStatus.Text = ex is DirectoryNotFoundException
+                ? "目录不存在或已移动，请检查上方路径，恢复目录后重试。"
+                : $"无法读取目录：{ex.Message}";
             return;
         }
 
-        // 旧结果到达：丢弃（用户已切目录/继续输入）
         if (seq != _filesRenderSeq) return;
-        FileList.Items.Clear();
-        if (result.err != null)
+        var truncated = rows.Count > FileLimit;
+        if (truncated) rows.RemoveAt(FileLimit);
+        FilesStatus.Text = truncated ? $"仅显示前 {FileLimit} 项，请输入更具体的名称。"
+            : rows.Count > 0 ? $"共 {rows.Count} 项"
+            : keyword.Length > 0 ? "当前目录没有匹配项，请更换关键词。" : "当前目录为空。";
+        FileList.ItemsSource = rows;
+        await Dispatcher.InvokeAsync(() =>
         {
-            FileList.Items.Add(new TextBlock { Text = $"无法读取目录：{result.err}", Foreground = (Brush)FindResource("DangerBrush"), TextWrapping = TextWrapping.Wrap });
-            return;
-        }
-        foreach (var (icon, name, path, isDir) in result.rows)
-        {
-            var p = path;
-            var item = isDir
-                ? MakeFileItem(icon, name, () => { _currentDir = p; RenderFiles(); })
-                : MakeFileItem(icon, name, () => OpenFile(p));
-            FileList.Items.Add(item);
-        }
-        if (result.truncated)
-            FileList.Items.Add(new TextBlock { Text = "… 条目过多，仅显示前 2000 项（可用搜索框过滤）", Foreground = (Brush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(4, 8, 0, 0) });
+            if (seq == _filesRenderSeq) FilesScroll?.ScrollToVerticalOffset(offset);
+        }, DispatcherPriority.Loaded);
     }
 
-    private FrameworkElement MakeFileItem(string icon, string name, Action open)
+    private static List<FileRow> EnumerateFiles(string dir, string root, string keyword)
     {
-        var btn = new WpfButton
+        if (!UrlFilter.IsPathUnderDirectory(dir, root))
+            throw new UnauthorizedAccessException("仅可浏览学习目录内的文件。");
+
+        IEnumerable<string> Matches(IEnumerable<string> paths) => paths
+            .Where(p => Path.GetFileName(p).Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => Path.GetFileName(p));
+
+        var rows = new List<FileRow>();
+        foreach (var path in Matches(Directory.EnumerateDirectories(dir)).Take(FileLimit + 1))
+            rows.Add(new("📁", Path.GetFileName(path), path, true));
+        if (rows.Count > FileLimit) return rows;
+
+        foreach (var path in Matches(Directory.EnumerateFiles(dir)).Take(FileLimit + 1 - rows.Count))
         {
-            Content = new StackPanel
+            var icon = Path.GetExtension(path).ToLowerInvariant() switch
             {
-                Orientation = Orientation.Horizontal,
-                Children =
-                {
-                    new TextBlock { Text = icon, FontSize = 18, Margin = new Thickness(0, 0, 10, 0),
-                        // 必须显式设 Foreground：TextBlock 不显式设置时取 WPF 默认系统前景（黑），
-                        // 而本窗口是深色主题 → 黑色文字融进深色背景看不见（2026-09-01 用户反馈）。
-                        Foreground = (Brush)FindResource("FgBrush") },
-                    new TextBlock { Text = name, FontSize = 14, VerticalAlignment = VerticalAlignment.Center,
-                        Foreground = (Brush)FindResource("FgBrush") },
-                }
-            },
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 2, 0, 2),
-            Padding = new Thickness(10, 8, 10, 8),
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Cursor = System.Windows.Input.Cursors.Hand,
-        };
-        btn.Click += (_, _) => open();
-        return btn;
+                ".pdf" => "📕",
+                ".doc" or ".docx" or ".wps" => "📘",
+                ".ppt" or ".pptx" => "📙",
+                ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" => "🖼️",
+                _ => "📄",
+            };
+            rows.Add(new(icon, Path.GetFileName(path), path, false));
+        }
+        return rows;
     }
 
     private void OpenFile(string path)
@@ -1220,7 +1197,7 @@ public partial class MainWindow : Window
             }
 
             var ext = Path.GetExtension(path).ToLowerInvariant();
-            if (ext == ".pdf" || ext is ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" || ext is ".txt" or ".md")
+            if (ext == ".pdf" || ext is ".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" || ext is ".txt" or ".md")
             {
                 if (_web == null || _hostPanel == null) { ShowBlocked("网页组件未就绪"); return; }
 
@@ -1236,7 +1213,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                ShowBlocked($"V1 内置支持 PDF/图片/TXT，暂不支持 {ext}。请先转 PDF 放入学习目录。");
+                ShowBlocked("暂不支持预览此文件。可预览 PDF、常见图片、TXT 和 Markdown。");
             }
         }
         catch (Exception ex)
@@ -1356,11 +1333,14 @@ public partial class MainWindow : Window
     // 注：v0.4.x 的 SwitchMask 过渡遮罩已删（v0.5.1）：它是 WPF 层 Border，
     // 永远位于 WebView2 airspace HWND 之下，物理上盖不住网页——七方案实验已证其为死代码。
 
+    private DispatcherTimer? _blockedTimer;
+
     private void ShowBlocked(string message)
     {
         BlockedText.Text = message;
         BlockedBar.Visibility = Visibility.Visible;
-        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _blockedTimer?.Stop();
+        var t = _blockedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         t.Tick += (_, _) => { t.Stop(); BlockedBar.Visibility = Visibility.Collapsed; };
         t.Start();
     }
@@ -1376,8 +1356,7 @@ public partial class MainWindow : Window
     internal void ApplyConfigPreview(AppSettings cfg)
     {
         FocusQuote.Text = cfg.FocusQuote;
-        _filesRoot = cfg.StudyFolder;
-        _currentDir = _filesRoot;
+        ResetFilesRoot(cfg.StudyFolder);
         PomoControl.LoadConfig(cfg);
         InitSites(cfg);
 #if !INTEGRATION

@@ -104,7 +104,7 @@ class Probe
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var folder = Directory.CreateDirectory(Path.Combine(Paths.DataDir, "study")).FullName;
         var file = Path.Combine(folder, "学习记录.txt");
-        File.WriteAllText(file, "focus-file-check");
+        File.WriteAllText(file, "focus-file-check\n" + string.Join('\n', Enumerable.Range(1, 80).Select(i => $"第 {i} 条学习记录")));
         var cfg = new AppSettings
         {
             SchemaVersion = 1,
@@ -213,6 +213,8 @@ class Probe
         await Check("Enter leaves committed goal and Space in input did not start timer",
             "document.activeElement!==$('task') && $('done').getAttribute('aria-pressed')==='true'",
             () => (bool)Read("_goalDone")! && !session.FreeStarted);
+        await Js("$('task').dispatchEvent(new CompositionEvent('compositionstart')), $('task').dispatchEvent(new CompositionEvent('compositionend'))");
+        await Check("cancelled composition kept completed goal", "$('done').getAttribute('aria-pressed')==='true'", () => (bool)Read("_goalDone")!);
         Call("OpenHomeSettings");
         await Check("settings", "$('prefs').open");
         Assert(await Js("""['softwareManager','studyFolder'].every(id=>$(id).clientHeight>=40 && $(id).scrollWidth<=$(id).clientWidth) && $('closePrefs').querySelector('kbd').textContent==='Esc'""") == "true",
@@ -221,6 +223,7 @@ class Probe
         var path = Path.Combine(Paths.DataDir, "appearance.json");
         await Check("appearance changes", "$('quote').hidden && $('frost').value==='34' && document.body.dataset.scene==='stars'",
             () => File.Exists(path) && File.ReadAllText(path).Contains("34"));
+        await Check("appearance save confirmed", "$('saveStatus').textContent.includes('已保存')");
         await Capture("settings");
         await Js("$('closePrefs').click()");
         await Js("($('playFree').click(),$('playFree').click())");
@@ -271,6 +274,8 @@ class Probe
         await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('draft').value='saved';chrome.webview?.postMessage({type:'free.start',id:1})");
         Tab("qa2");
         await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert(((TextBlock)Read("_opening")!).IsVisible && !((FrameworkElement)Read("WfHost")!).IsVisible,
+            "slow first navigation shows native feedback");
         Tab("home");
         allowResponse.TrySetResult();
         await Page("qa2", "!!document.getElementById('draft')");
@@ -281,7 +286,30 @@ class Probe
         Call("NavOrOpen", "qa3");
         await Page("qa3", "!!document.getElementById('draft')");
         Assert(Visible("qa3") && Info("qa3") != old && web.Tabs.Count == 5, "close and reopen during creation");
+        for (var i = 1; i <= 56; i++) Directory.CreateDirectory(Path.Combine(folder, $"课件 {i:D2}"));
         Tab("files");
+        var search = (System.Windows.Controls.TextBox)Read("SearchBox")!;
+        var list = (System.Windows.Controls.ListBox)Read("FileList")!;
+        var status = (TextBlock)Read("FilesStatus")!;
+        search.Text = "不存在";
+        search.Text = "课件";
+        await Wait("latest search wins", () => Task.FromResult(list.Items.Count == 56));
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
+        var scroll = (ScrollViewer)list.Template.FindName("FilesScroll", list);
+        scroll.ScrollToVerticalOffset(30);
+        await Capture("scrolled");
+        Console.WriteLine($"File list offset={scroll.VerticalOffset}, extent={scroll.ExtentHeight}, viewport={scroll.ViewportHeight}, realized={Buttons(list).Count()}");
+        await Wait("virtualized file rows", () => Task.FromResult(scroll.VerticalOffset > 0 && Find("课件 33") != null
+            && list.ItemContainerGenerator.ContainerFromIndex(0) == null));
+        double offset = scroll.VerticalOffset;
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click(Find("课件 33")!);
+        await Wait("empty child resets search", () => Task.FromResult(search.Text == "" && status.Text.Contains("为空")));
+        Click((Button)Read("FilesBack")!);
+        await Wait("parent search and scroll restored", () => Task.FromResult(search.Text == "课件" &&
+            list.Items.Count == 56 && Math.Abs(scroll.VerticalOffset - offset) < 1));
+        await Capture("directory");
+        search.Text = "";
         var fileStart = Stopwatch.StartNew();
         Call("OpenFile", file);
         Console.WriteLine("First file selection (ms) " + fileStart.ElapsedMilliseconds);
@@ -289,7 +317,28 @@ class Probe
         await Page(fileId, "document.body.innerText.includes('focus-file-check')");
         Console.WriteLine("First file DOM (ms) " + fileStart.ElapsedMilliseconds);
         Assert(Visible(fileId) && web.Tabs.Count == 6, "local file outside five site slots");
+        var readerView = Info(fileId).View!;
+        await Page(fileId, "(window.scrollTo(0,560),window.scrollY>400)");
+        Tab("qa1");
+        Click(Find("学习文件")!);
+        await Page(fileId, "window.scrollY>400");
+        Assert(Visible(fileId) && readerView == Info(fileId).View, "header returns to the same reading surface");
+        Click(Find("文件列表")!);
+        Assert(Active() == "files", "file list is reachable separately");
+        Call("OpenFile", file);
+        Assert(Active() == fileId && readerView == Info(fileId).View, "reopening a file retains its tab");
         await Capture("file");
+        var imagePath = Path.Combine(folder, "插图.png");
+        Call("OpenFile", imagePath);
+        var picture = Active();
+        var retryPicture = (Button)Read("_retryTab")!;
+        await Wait("missing image offers retry", () => Task.FromResult(retryPicture.IsVisible));
+        File.WriteAllBytes(imagePath, iconBytes);
+        Click(retryPicture);
+        await Page(picture, "document.images[0]?.naturalWidth===16");
+        Assert(((FrameworkElement)Read("WfHost")!).IsVisible, "image visible after retry");
+        Call("CloseTabById", picture);
+        Assert(Active() == fileId && readerView == Info(fileId).View, "close returns to adjacent loaded document");
         string[] ids = ["qa4", "qa5", "files", "qa1", fileId, "qa3", "qa2", "home"];
         int switches = quick ? 8 : 504;
         for (int i = 0; i < switches; i++)
