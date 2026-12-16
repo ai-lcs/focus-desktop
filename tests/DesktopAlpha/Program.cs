@@ -41,7 +41,7 @@ internal static class AlphaChecks
     {
         Directory.CreateDirectory(root);
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        async Task Capture(Window window, string name)
+        async Task Capture(FrameworkElement window, string name)
         {
             await Task.Delay(200);
             window.UpdateLayout();
@@ -132,14 +132,28 @@ internal static class AlphaChecks
         Check(calls == 1 && main.CanEnterDesktop && !focus.IsActive && web.Tabs.Count <= 5, "unlocked login and native exit ready");
         var home = (Microsoft.Web.WebView2.WinForms.WebView2)typeof(MainWindow).GetField("_homeView", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(main)!;
         Check(await home.ExecuteScriptAsync("document.getElementById('softwareManager').disabled") == "true", "software settings frozen");
-        int resized = 0;
-        home.SizeChanged += (_, _) => resized++;
-        for (int i = 0; i < 4; i++)
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, hidden)!.GetValue(owner)!;
+        typeof(MainWindow).GetMethod("ShowNewTabMenu", hidden)!.Invoke(main, null);
+        var menu = Field<System.Windows.Controls.Primitives.Popup>(main, "_siteMenu");
+        await Capture((FrameworkElement)menu.Child, "sites-menu");
+        Check(menu.IsOpen && menu.Child is Border { ActualWidth: 290 }, "site menu card");
+        var card = (StackPanel)((Border)menu.Child).Child;
+        var rows = (StackPanel)((ScrollViewer)card.Children[card.Children.Count - 1]).Content;
+        Check(rows.Children.OfType<Button>().Count(b => b.IsEnabled) == 5
+            && !rows.Children[rows.Children.Count - 1].IsEnabled, "full menu allows switching only to open sites");
+        menu.IsOpen = false;
+        var controls = Field<SystemControls>(main, "_systemControls");
+        foreach (var (index, field, name) in new[] { (1, "_light", "brightness"), (0, "_volume", "volume") })
         {
-            typeof(MainWindow).GetMethod("ToggleRail", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, null);
-            await Task.Delay(240);
+            Click((Button)controls.Launchers.Children[index]);
+            var popup = Field<System.Windows.Controls.Primitives.Popup>(controls, "_popup");
+            await Task.Delay(500);
+            await Capture((FrameworkElement)popup.Child, name);
+            Check(Field<Slider>(controls, field) is { IsVisible: true, Orientation: System.Windows.Controls.Orientation.Horizontal,
+                ActualWidth: > 160 } && popup.Child is Border { ActualHeight: < 180 }, name + " horizontal slider");
+            controls.Close();
         }
-        Check(resized == 0, "four rail toggles keep browser size");
         using var keyboard = new KeyboardGuardService();
         var dock = new DockWindow(main, focus, [], keyboard, false);
         try
@@ -148,12 +162,7 @@ internal static class AlphaChecks
             await Task.Delay(250);
             Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "empty rail with detached exit");
             await Capture(System.Windows.Application.Current.Windows.OfType<TopBarWindow>().Single(), "topbar");
-            dock.AnimateRail(false);
-            await Task.Delay(500);
-            Check(!dock.RailReserved && main.CanEnterDesktop, "collapsed rail keeps exit");
-            dock.AnimateRail(true);
-            await Task.Delay(500);
-            Check(dock.RailReserved && main.CanEnterDesktop, "expanded rail keeps exit");
+            Check(dock.IsVisible && dock.Content is FrameworkElement { IsVisible: true } && main.CanEnterDesktop, "fixed rail keeps exit");
         }
         finally { dock.ReleaseAppBar(); dock.Close(); }
         Check(!main.DesktopNavigationDetached && dock.IsAppBarReleased, "release detached controls");

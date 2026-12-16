@@ -1624,14 +1624,6 @@ body.native {
 .integrated #layout {
   padding-left: 88px;
 }
-.integrated #home {
-  transform: translateX(calc((var(--rail) - 88px) / 2));
-}
-@media (prefers-reduced-motion: no-preference) {
-  .integrated #home {
-    transition: transform 160ms ease-out;
-  }
-}
 @media (min-width: 1151px) and (max-width: 1238px) {
   .integrated #home {
     gap: 16px 4%;

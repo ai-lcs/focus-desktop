@@ -6,15 +6,12 @@
   $('saveStatus').textContent = '照片仅保存在此预览版的本地数据中。';
   let lastState = '';
   function update() {
-    const rail = !$('side').hidden;
-    document.body.style.setProperty('--rail', rail ? '88px' : '0px');
     const state = JSON.stringify({
       type: 'bars',
       tabs: webTabs().map(({ id, name }) => ({ id, name, ...badge(name) })),
       apps: cfg.apps.map((id) => ({ id, name: software[id], ...badge(software[id]) })),
       active: activeFile() ? 'files' : active,
       external,
-      rail,
       mini: $('mini').hidden ? '' : $('mini').textContent,
       time: $('railTime').textContent,
     });
@@ -37,7 +34,7 @@
       tabs = tabs.filter((t) => t.id !== value);
       activate(active === value ? 'home' : active, external);
     } else if (action === 'settings') $('prefsButton').click();
-    else if (['rail', 'add', 'back', 'volume', 'sun'].includes(action)) $(action).click();
+    else if (['add', 'back', 'volume', 'sun'].includes(action)) $(action).click();
     update();
   });
   update();

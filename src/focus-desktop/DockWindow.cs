@@ -28,8 +28,6 @@ internal sealed class DockWindow : Window
     private readonly AppBarWindowService _appBar;
 #if DESKTOP_ALPHA
     internal ExternalAppWindowService Windows => _windows;
-    internal bool RailReserved { get; private set; }
-    internal bool RailAnimating { get; private set; }
     private bool _changingLayout;
     private bool _releasing;
 #else
@@ -212,7 +210,6 @@ internal sealed class DockWindow : Window
             _isClosed = true;
 #if DESKTOP_ALPHA
             _main.DetachDesktopSoftware(_windows);
-            if (Content is FrameworkElement sidebar) sidebar.RenderTransform = null;
             Content = null;
             _main.RestoreDesktopSidebar();
 #else
@@ -246,7 +243,15 @@ internal sealed class DockWindow : Window
             WindowTransitions.SetVisible(this, false);
             Show();
             if (!registerAppBar) Topmost = true;
-            return CommitRail(_main.RailVisible);
+            if (registerAppBar)
+            {
+                if (!_appBar.Register() || !_topBar.AppBar.Reposition() || _topBar.Layout is not { } layout)
+                    return false;
+                ApplyLayout(layout.WorkArea);
+            }
+            WindowTransitions.SetVisible(this, true);
+            _changingLayout = false;
+            return true;
 #else
             WindowTransitions.SetVisible(this, false);
             Show();
@@ -295,50 +300,6 @@ internal sealed class DockWindow : Window
     }
 
 #if DESKTOP_ALPHA
-    internal void AnimateRail(bool visible)
-    {
-        if (_releasing || _topBar == null) return;
-        RailAnimating = true;
-        var sidebar = (FrameworkElement)Content;
-        sidebar.Visibility = Visibility.Visible;
-        if (visible) Topmost = true;
-        var slide = new System.Windows.Media.TranslateTransform();
-        sidebar.RenderTransform = slide;
-        var animation = new System.Windows.Media.Animation.DoubleAnimation(
-            visible ? -Width : 0, visible ? 0 : -Width, TimeSpan.FromMilliseconds(160));
-        animation.Completed += (_, _) =>
-        {
-            sidebar.RenderTransform = null;
-            RailAnimating = false;
-            if (_releasing || _isClosed) return;
-            try
-            {
-                if (CommitRail(visible)) return;
-            }
-            catch (Exception ex) { CrashReporter.Write(ex, "dock-rail"); }
-            OnRegistrationLost("Windows 未能更新软件栏工作区。");
-        };
-        slide.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, animation);
-        if (visible) WindowTransitions.SetVisible(this, true);
-    }
-
-    private bool CommitRail(bool visible)
-    {
-        _changingLayout = true;
-        RailReserved = visible;
-        if (_topBar!.AppBar.IsRegistered)
-        {
-            if (!(visible ? _appBar.Register() : _appBar.Release())) return false;
-            if (!_topBar.AppBar.Reposition() || _topBar.Layout is not { } layout) return false;
-            if (_focus.IsActive && !AppBarWindowService.ExpandFocusWorkArea(_main, layout.WorkArea)) return false;
-            ApplyLayout(layout.WorkArea);
-        }
-        ((FrameworkElement)Content).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        WindowTransitions.SetVisible(this, visible);
-        _changingLayout = false;
-        return true;
-    }
-
     private async void ApplyLayout(DesktopRect viewport)
     {
         _main.ApplyAppBarWorkArea(viewport);

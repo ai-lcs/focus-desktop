@@ -323,18 +323,8 @@ class Probe
         if (testSoftware)
         {
             await SoftwareChecks.RunAsync(w, dialog => Capture(dialog == w ? "software-rail" : "software-manager", dialog), quick);
-            int toggles = quick ? 4 : 200;
-            var homeSize = Home()!.ClientSize;
-            for (int i = 0; i < toggles; i++)
-            {
-                Call("ToggleRail");
-                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-                bool shown = i % 2 == 1;
-                if (Home()!.ClientSize != homeSize) throw new Exception("Rail resized the home browser");
-                if ((bool)Read("_railVisible")! != shown || (Find("桌面") != null) != shown)
-                    throw new Exception("Incorrect rail visibility");
-            }
-            Assert(Visible("home") && browser == Info("qa1").View, $"{toggles} rail toggles, website and home retained");
+            Assert(Find("切换软件栏") == null && Find("桌面") != null && Visible("home")
+                && browser == Info("qa1").View, "fixed navigation and website retained");
             await Page("qa1", "document.getElementById('draft').value==='saved'");
         }
         async Task Rebuild()

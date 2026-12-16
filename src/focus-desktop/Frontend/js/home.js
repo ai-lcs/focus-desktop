@@ -187,12 +187,7 @@
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) prefs.close();
   };
 
-  function setRail(visible) {
-    document.body.style.setProperty('--rail', visible ? '88px' : '0px');
-  }
-
   bridge.addEventListener('message', ({ data: s }) => {
-    if (s.type === 'rail') return setRail(s.rail);
     if (s.type === 'settings') return prefs.open ? prefs.close() : prefs.showModal();
     if (s.type === 'softwareSaved' || s.type === 'closeSettings') return prefs.close();
     if (s.type === 'error') {
@@ -208,7 +203,6 @@
     if (s.type !== 'snapshot' || s.version <= state?.version) return;
     const first = !state;
     state = s;
-    setRail(s.rail);
     $('quote').textContent = s.quote;
     renderTimers(s);
     if (s.preparing) {

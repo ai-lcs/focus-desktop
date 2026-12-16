@@ -90,7 +90,9 @@ internal sealed class SystemControls : IDisposable
         _grid = grid;
         var audio = Column(_volumeLabel, _volumeText, _volume);
         _audio = audio;
+#if !INTEGRATION
         audio.Children.Add(_mute);
+#endif
         _audioError.FontSize = 10;
         _audioError.TextWrapping = TextWrapping.Wrap;
         audio.Children.Add(_audioError);
@@ -105,6 +107,15 @@ internal sealed class SystemControls : IDisposable
         _error.MaxHeight = 60;
         _error.Margin = new Thickness(0, 10, 0, 0);
         light.Children.Add(_error);
+#if INTEGRATION
+        _audioError.Style = new Style(typeof(TextBlock))
+        {
+            Triggers = { new Trigger { Property = TextBlock.TextProperty, Value = "",
+                Setters = { new Setter(UIElement.VisibilityProperty, Visibility.Collapsed) } } }
+        };
+        _popup = TidePopup.Create(grid);
+        _panel = (Border)_popup.Child;
+#else
         _panel = new Border { Background = new SolidColorBrush(Color.FromRgb(37, 42, 51)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(95, 107, 126)), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6), Child = grid, Width = 224 };
@@ -113,6 +124,7 @@ internal sealed class SystemControls : IDisposable
             StaysOpen = false, AllowsTransparency = true,
             Child = _panel,
         };
+#endif
         grid.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } };
         _popup.Closed += (_, _) => _closedOnLauncher = _speaker.IsMouseOver || sun.IsMouseOver;
         void Toggle(bool audio, Button anchor)
@@ -126,15 +138,23 @@ internal sealed class SystemControls : IDisposable
             }
             _closedOnLauncher = false;
             _showingAudio = audio;
-            // Measure both layouts so the card and slider stay in place when switching.
-            _audio.Visibility = audio ? Visibility.Visible : Visibility.Hidden;
-            _lighting.Visibility = audio ? Visibility.Hidden : Visibility.Visible;
+#if INTEGRATION
+            const Visibility inactive = Visibility.Collapsed;
+#else
+            const Visibility inactive = Visibility.Hidden;
+#endif
+            _audio.Visibility = audio ? Visibility.Visible : inactive;
+            _lighting.Visibility = audio ? inactive : Visibility.Visible;
             if (AtDock) _inlineHost.Visibility = Visibility.Visible;
             else
             {
+#if INTEGRATION
+                TidePopup.Show(_popup, anchor);
+#else
                 _popup.PlacementTarget = anchor;
                 _popup.Placement = PlacementMode.Bottom;
                 _popup.IsOpen = true;
+#endif
             }
             grid.Focus();
         }
@@ -284,9 +304,15 @@ internal sealed class SystemControls : IDisposable
 
     private static Slider Slider(string name)
     {
+#if INTEGRATION
+        var slider = new Slider { Minimum = 0, Maximum = 100, Height = 34,
+            Style = (Style)Application.Current.FindResource("SlimSlider"), IsMoveToPointEnabled = true,
+            IsSnapToTickEnabled = true, TickFrequency = 1, Margin = new Thickness(10, 0, 4, 0) };
+#else
         var slider = new Slider { Minimum = 0, Maximum = 100, Orientation = Orientation.Vertical,
             Height = 180, Width = 32, IsSnapToTickEnabled = true, TickFrequency = 1,
             HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
+#endif
         System.Windows.Automation.AutomationProperties.SetName(slider, name);
         return slider;
     }
@@ -294,13 +320,25 @@ internal sealed class SystemControls : IDisposable
     private static TextBlock Label(string text) => new() { Text = text, Foreground = Brushes.White,
         HorizontalAlignment = HorizontalAlignment.Center, FontSize = 14 };
 
-    private static StackPanel Column(TextBlock name, TextBlock value, Slider slider)
+    private StackPanel Column(TextBlock name, TextBlock value, Slider slider)
     {
+#if INTEGRATION
+        name.Text = slider == _volume ? "系统音量" : "内屏亮度";
+        FrameworkElement icon = slider == _volume ? _mute : new TextBlock
+        {
+            Text = "\uE706", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 18,
+            Width = 38, Foreground = Brushes.White, TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        return new StackPanel { Children = { TidePopup.Header(name, value),
+            new DockPanel { Height = 38, Children = { icon, slider } } } };
+#else
         var panel = new StackPanel { Margin = new Thickness(4, 0, 4, 0) };
         panel.Children.Add(name);
         panel.Children.Add(value);
         panel.Children.Add(slider);
         return panel;
+#endif
     }
 
     private static Button IconButton(string glyph, string name)
@@ -309,6 +347,12 @@ internal sealed class SystemControls : IDisposable
                 FontSize = 18, Foreground = Brushes.White }, ToolTip = name,
             Width = 34, Height = 34, Margin = new Thickness(2), Background = Brushes.Transparent,
             BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
+#if INTEGRATION
+        button.Style = (Style)Application.Current.FindResource("NavBtn");
+        button.Padding = new Thickness(0);
+        button.MouseEnter += (_, _) => button.Background = new SolidColorBrush(Color.FromArgb(26, 99, 243, 212));
+        button.MouseLeave += (_, _) => button.Background = Brushes.Transparent;
+#endif
         System.Windows.Automation.AutomationProperties.SetName(button, name);
         return button;
     }

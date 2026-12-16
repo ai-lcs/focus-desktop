@@ -7,7 +7,6 @@ public partial class MainWindow
 {
     private DockWindow? _desktopDock;
     internal bool DesktopNavigationDetached => _desktopDock != null;
-    internal bool RailVisible => _railVisible;
 
     internal void ReportViewportFailure()
     {
@@ -28,7 +27,6 @@ public partial class MainWindow
         if (_desktopDock == null) return;
         _desktopDock = null;
         MainLayout.Children.Add(_bars.Sidebar);
-        _bars.SetRailVisible(_railVisible);
     }
 
     internal FrameworkElement DetachDesktopHeader()

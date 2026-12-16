@@ -384,14 +384,8 @@ function desk() {
   folder = query = '';
   hard = false;
   reset();
-  rail(cfg.apps.length > 0);
   activate('home');
 }
-function rail(show) {
-  $('side').hidden = !show;
-  $('rail').setAttribute('aria-expanded', show);
-}
-$('rail').onclick = () => rail($('side').hidden);
 $('back').onclick = () => activate(external ? active : 'home');
 document.addEventListener('click', (e) => {
   let b = e.target.closest('button');
@@ -828,10 +822,6 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !e.target.closest('button:focus-visible') && active === 'home' && !external) {
     e.preventDefault();
     $('playFree').click();
-  }
-  if (e.ctrlKey && e.shiftKey && e.code === 'KeyS') {
-    e.preventDefault();
-    $('rail').click();
   }
   if (e.ctrlKey && ['Digit1', 'Digit2', 'Tab'].includes(e.code)) {
     e.preventDefault();

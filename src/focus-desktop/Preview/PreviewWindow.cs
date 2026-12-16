@@ -134,7 +134,6 @@ internal sealed class PreviewWindow : Window
                     {
                         case "bars":
                             _bars.Update(state);
-                            _rail.Width = new GridLength(state.GetProperty("rail").GetBoolean() ? 88 : 0);
                             _status.Visibility = Visibility.Collapsed;
                             break;
                         case "wallpaper":

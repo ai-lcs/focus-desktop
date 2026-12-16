@@ -7,7 +7,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using focus_desktop.Services;
 using Forms = System.Windows.Forms;
-using MenuItem = System.Windows.Controls.MenuItem;
 using Tab = focus_desktop.Services.WebTabService.TabInfo;
 
 namespace focus_desktop;
@@ -23,12 +22,6 @@ public partial class MainWindow
         MaxHeight = 110,
         Visibility = Visibility.Collapsed
     };
-    private bool _railVisible = true;
-#if DESKTOP_ALPHA
-    private bool HomeRailReserved => _desktopDock?.RailReserved ?? _railVisible;
-#else
-    private bool HomeRailReserved => _railVisible;
-#endif
     private readonly Dictionary<string, SiteCatalog.SiteDef> _siteTabs = new();
 
     private void InitSites(AppSettings cfg)
@@ -73,7 +66,6 @@ public partial class MainWindow
                 case "add": ShowNewTabMenu(); break;
                 case "settings": settings(); break;
                 case "app": _ = ActivateSoftwareAsync(id); break;
-                case "rail": ToggleRail(); break;
                 case "exit": ExitButton_Click(this, new RoutedEventArgs()); break;
             }
         }, _systemControls.Host, power);
@@ -98,20 +90,6 @@ public partial class MainWindow
             && _activeSoftware == ""
 #endif
             ? "" : mini);
-
-    private void ToggleRail()
-    {
-#if DESKTOP_ALPHA
-        if (_desktopDock?.RailAnimating == true) return;
-#endif
-        _railVisible = !_railVisible;
-        _bars.SetRailVisible(_railVisible);
-        if (_homeReady) PostHome(new { type = "rail", rail = _railVisible });
-        else SyncHome();
-#if DESKTOP_ALPHA
-        _desktopDock?.AnimateRail(_railVisible);
-#endif
-    }
 
     private static object Badge(string id, string name)
     {
@@ -138,7 +116,7 @@ public partial class MainWindow
         var active = TopTab;
         _bars.Update(JsonSerializer.SerializeToElement(new
         {
-            rail = _railVisible, active, external = _activeSoftware,
+            active, external = _activeSoftware,
             apps = _softwareEntries.Select(a => Badge(a.Id, a.DisplayName)),
             tabs = NavigationTabs.Where(t => !IsFile(t)).Select(t => Badge(t.Id, t.Title))
         }));
@@ -193,20 +171,45 @@ public partial class MainWindow
         else ActivateTab(RegisterSite(site));
     }
 
+    private Popup? _siteMenu;
+
     private void ShowNewTabMenu()
     {
-        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = _bars.AddButton, Placement = PlacementMode.Bottom };
-        bool full = _siteTabs.Count >= SiteLimit;
-        if (full) menu.Items.Add(new MenuItem { Header = "已打开 5 个网页，请先关闭一个", IsEnabled = false });
+        if (_siteMenu?.IsOpen == true) { _siteMenu.IsOpen = false; return; }
+        var full = _siteTabs.Count >= SiteLimit;
+        var panel = new StackPanel { Margin = new Thickness(14) };
+        panel.Children.Add(TidePopup.Header(new TextBlock { Text = "新建标签页" },
+            new TextBlock { Text = $"{_siteTabs.Count} / {SiteLimit}" }));
+        if (full) panel.Children.Add(new TextBlock { Text = "已达上限，关闭一个网页后可新建",
+            Foreground = TidePopup.Dim, FontSize = 12, Margin = new Thickness(4, 0, 0, 8) });
+        var items = new StackPanel();
+        panel.Children.Add(new ScrollViewer { Content = items, MaxHeight = 320,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var menu = _siteMenu = TidePopup.Create(panel);
         foreach (var site in _sites)
         {
             bool open = _siteTabs.Values.Any(s => s.TabKey == site.TabKey);
-            var action = !open ? "打开" : site.AllowMulti ? "新开" : "切换";
-            var item = new MenuItem { Header = $"{action}   {site.Title}", IsEnabled = !full || open && !site.AllowMulti };
-            item.Click += (_, _) => OpenSite(site, true);
-            menu.Items.Add(item);
+            bool enabled = !full || open;
+            var action = !enabled ? "已满" : !open ? "打开" : !full && site.AllowMulti ? "新开" : "切换";
+            var badge = PreviewBars.Badge(JsonSerializer.SerializeToElement(Badge(site.TabKey, site.Title)), 20);
+            var item = TidePopup.SiteButton(badge, site.Title, action, enabled);
+            if (Uri.TryCreate(site.Url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+                new NavigationIcons(uri.GetLeftPart(UriPartial.Authority)).Attach(item, badge);
+            item.Click += (_, _) => { menu.IsOpen = false; OpenSite(site, !full); };
+            items.Children.Add(item);
         }
-        menu.IsOpen = true;
+        menu.Closed += (_, _) => { if (_siteMenu == menu) _siteMenu = null; };
+        menu.Opened += (_, _) => items.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        panel.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { menu.IsOpen = false; _bars.AddButton.Focus(); }
+            else if (e.Key is Key.Up or Key.Down)
+                (Keyboard.FocusedElement as UIElement)?.MoveFocus(new TraversalRequest(
+                    e.Key == Key.Up ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
+            else return;
+            e.Handled = true;
+        };
+        TidePopup.Show(menu, _bars.AddButton);
     }
 
     private void RegisterAndSelect(string id, string title, string url)
@@ -279,13 +282,12 @@ public partial class MainWindow
     private bool HandleNavigationKey(Key key)
     {
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        if (!(key == Key.Tab || (shift ? key == Key.S : key is Key.W or Key.T or >= Key.D1 and <= Key.D7)))
+        if (!(key == Key.Tab || (!shift && key is Key.W or Key.T or >= Key.D1 and <= Key.D7)))
             return false;
         // WebView2 加速键回调会阻塞浏览器进程，退出回调后再切换或销毁控件。
         Dispatcher.InvokeAsync(() =>
         {
             if (!IsLoaded) return;
-            if (key == Key.S) { ToggleRail(); return; }
             if (key == Key.W) { CloseTabById(_activeTab); return; }
             if (key == Key.T) { ShowNewTabMenu(); return; }
             List<string> order = ["home", "files", .. NavigationTabs.Where(t => !IsFile(t)).Select(t => t.Id)];

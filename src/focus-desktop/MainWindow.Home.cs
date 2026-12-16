@@ -170,7 +170,7 @@ public partial class MainWindow
     {
         if (_homeView == null || _bars == null || _homeViewport.ClientSize.IsEmpty) return;
         var size = _homeViewport.ClientSize;
-        int inset = HomeRailReserved ? (int)Math.Round(_bars.Sidebar.Width * VisualTreeHelper.GetDpi(_homeHost).DpiScaleX) : 0;
+        int inset = (int)Math.Round(_bars.Sidebar.Width * VisualTreeHelper.GetDpi(_homeHost).DpiScaleX);
         _homeView.SetBounds(-inset, 0, size.Width + inset, size.Height);
     }
 
@@ -332,7 +332,7 @@ public partial class MainWindow
         if (_ack == 0 || _homeView == null || (_homeReady && _activeTab != "home")) return;
         PostHome(new
         {
-            type = "snapshot", version = ++_version, ack = _ack, rail = _railVisible,
+            type = "snapshot", version = ++_version, ack = _ack,
             freeSeconds, s.FreeStarted, s.FreeRunning, phase, running = p.IsRunning,
             hard = s.HardWanted, locked = s.HardLocked, remaining, duration, work = p.WorkMinutes,
             shortBreak = p.ShortBreakMinutes, longBreak = p.LongBreakMinutes, cycles = p.CyclesUntilLong,

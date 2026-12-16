@@ -42,7 +42,6 @@ internal sealed class PreviewBars
     private readonly TextBlock _clock = Label("", 14);
     private readonly TextBlock _timer = Label("", 13);
     private readonly Button _mini;
-    private readonly Button _settings;
     private readonly Dictionary<string, Button> _apps = new();
     private (string Tabs, string Active, string External) _last;
 
@@ -124,7 +123,6 @@ internal sealed class PreviewBars
         };
 
 #endif
-        bar.Children.Add(ActionButton(Icon("panel", 19), "切换软件栏", "rail"));
         var brand = _brand = Label("Focus ", 17);
         brand.FontWeight = FontWeights.Bold;
         brand.Inlines.Add(new Run("Desk") { Foreground = Accent });
@@ -132,7 +130,6 @@ internal sealed class PreviewBars
         bar.Children.Add(ActionButton(Row(Icon("brand", 27), brand), "返回首页", "tab", "home", 7));
         bar.Children.Add(Divider());
 
-        _settings = ActionButton(Icon("settings", 19), "桌面设置", "settings");
         _timer.Foreground = Accent;
         _mini = ActionButton(_timer, "返回计时器", "tab", "home");
 #if !INTEGRATION
@@ -147,9 +144,9 @@ internal sealed class PreviewBars
         exitLabel.Margin = new Thickness(6, 0, 0, 0);
 #if INTEGRATION
         battery.ToolTip = "电脑电源与剩余电量";
-        var system = Row(_mini, _settings, controls, battery, Divider(),
+        var system = Row(_mini, controls, battery, Divider(),
 #else
-        var system = Row(_mini, _settings, ActionButton(Icon("volume", 19), "音量", "volume"),
+        var system = Row(_mini, ActionButton(Icon("volume", 19), "音量", "volume"),
             ActionButton(Icon("sun", 19), "亮度", "sun"), battery, Label("86%", 13), Divider(),
 #endif
 #if DESKTOP_ALPHA
@@ -186,16 +183,6 @@ internal sealed class PreviewBars
         rail.Children.Add(new ScrollViewer { Content = apps, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
     }
 
-    public void SetRailVisible(bool rail)
-    {
-#if DESKTOP_ALPHA
-        if (Sidebar.Parent is not DockWindow)
-#endif
-        Sidebar.Visibility = rail ? Visibility.Visible : Visibility.Collapsed;
-        _settings.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        FitHeader();
-    }
-
     public void Update(JsonElement state)
     {
 #if !INTEGRATION
@@ -203,7 +190,6 @@ internal sealed class PreviewBars
         _timer.Text = state.GetProperty("mini").GetString();
         _mini.Visibility = string.IsNullOrEmpty(_timer.Text) ? Visibility.Collapsed : Visibility.Visible;
 #endif
-        SetRailVisible(state.GetProperty("rail").GetBoolean());
         var apps = state.GetProperty("apps");
         if (_appState != apps.GetRawText())
         {
@@ -246,8 +232,8 @@ internal sealed class PreviewBars
             AddTab(tab.GetProperty("id").GetString()!, tab.GetProperty("name").GetString()!, Badge(tab, 16), true);
 
         bool full = _tabs.Children.Count == _tabs.Columns;
-        _add.Opacity = full ? 0.45 : 1;
-        _add.ToolTip = full ? "已打开 5 个网页，请先关闭一个" : "新建标签页";
+        _add.Opacity = full ? 0.8 : 1;
+        _add.ToolTip = full ? "已打开 5 个网页，可切换站点" : "新建标签页";
         FitHeader();
         FitTitles();
 
@@ -295,7 +281,7 @@ internal sealed class PreviewBars
 
     private void FitHeader()
     {
-        var width = Header.ActualWidth - (_mini.IsVisible ? 76 : 0) - (_settings.IsVisible ? 38 : 0);
+        var width = Header.ActualWidth - (_mini.IsVisible ? 76 : 0);
         _brand.Visibility = width < 1090 ? Visibility.Collapsed : Visibility.Visible;
         _exitLabel.Visibility = width < 850 ? Visibility.Collapsed : Visibility.Visible;
         foreach (Border tab in _fixed.Children)
@@ -324,9 +310,9 @@ internal sealed class PreviewBars
     }
 #endif
 
-    private static Border Badge(JsonElement entry, double size)
+    internal static Border Badge(JsonElement entry, double size)
     {
-        var text = Label(entry.GetProperty("letter").GetString()!, size == 16 ? 10.5 : 17);
+        var text = Label(entry.GetProperty("letter").GetString()!, size == 16 ? 10.5 : size == 20 ? 13 : 17);
         text.FontWeight = FontWeights.Bold;
         text.Foreground = new SolidColorBrush(Color.FromRgb(16, 39, 57));
         return new Border

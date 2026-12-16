@@ -73,7 +73,6 @@ public partial class MainWindow
         if (entries.Count == 0) ReleaseSoftware();
         else _softwareWindows?.UpdatePreviewEntries(_softwareEntries);
         _activeSoftware = "";
-        if (entries.Count > 0) _railVisible = true;
         SetSoftwareNotice("");
         _bars.SetAppIcons(_softwareEntries);
         DrawNavigation();
