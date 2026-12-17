@@ -1,18 +1,9 @@
-; focus-desktop Inno Setup 脚本（Public v1）
-; 构建：installer/build-release.ps1 调 ISCC 编译本脚本。
-; 产物：FocusDesktop-Setup-<version>.exe
-; 关键语义：
-;  - 新版独立装到 {autopf}\FocusDeskDock；运行数据落 %LOCALAPPDATA%\focus-desktop-dock
-;  - 升级：仅新版自身固定 AppId，不复用旧版身份；拒绝覆盖未标记或便携目录
-;  - 卸载：清除当前账户的应用数据；由应用证明账户归属后清除
-;           清理由持有桌面与数据目录锁的应用 helper 完成；身份或锁无法确认时中止清除
-;  - 快捷方式：桌面 + 开始菜单；「恢复」入口指向 --restore
-
+﻿; Focus Desk x64. Keep the 2.1.5 installation identity and data path.
 #define AppName "Focus Desk"
 #define AppNameZh "专注学习环境"
 #define AppExeName "focus-desktop.exe"
 #ifndef Version
-#define Version "2.1.5"
+#define Version "3.0.0"
 #endif
 #ifndef PayloadDir
 #define PayloadDir "payload"
@@ -42,7 +33,10 @@ PrivilegesRequired=admin
 ; 交互安装默认 admin 装 Program Files）
 PrivilegesRequiredOverridesAllowed=commandline
 ; 未签名：SmartScreen 会提示（README FAQ 已说明）
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+AppMutex=focus-desktop-single-instance
+CloseApplications=no
 UninstallDisplayIcon={app}\{#AppExeName}
 ; 中文安装向导（单语种应用，不弹语言选择框）
 ShowLanguageDialog=no
@@ -55,12 +49,14 @@ Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 [Files]
 ; publish 产物由 build-release.ps1 先输出到 installer\payload\
 Source: "{#PayloadDir}\focus-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dock-install.identity"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Comment: "{#AppNameZh}"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Comment: "{#AppNameZh}"
+Name: "{group}\{#AppName} 设置"; Filename: "{app}\{#AppExeName}"; Parameters: "--configure"; WorkingDir: "{app}"
 Name: "{group}\{#AppName} 恢复"; Filename: "{app}\{#AppExeName}"; Parameters: "--restore"; WorkingDir: "{app}"; Comment: "任务栏丢失/异常退出后双击恢复"
 
 [InstallDelete]
@@ -81,23 +77,25 @@ Type: files; Name: "{app}\focus-desktop-watchdog.exe"
 
 [Code]
 
+function WebView2Installed(): Boolean;
+var
+  V: String;
+  Key: String;
+begin
+  Key := 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result := (RegQueryStringValue(HKLM32, Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0'))
+         or (RegQueryStringValue(HKCU32, Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\portable.flag')) or
+  if not WebView2Installed() then
+    Result := '请先安装 Microsoft Edge WebView2 Runtime，再重试。https://developer.microsoft.com/microsoft-edge/webview2/'
+  else if FileExists(ExpandConstant('{app}\portable.flag')) or
      (FileExists(ExpandConstant('{app}\{#AppExeName}')) and
       (not FileExists(ExpandConstant('{app}\dock-install.identity')))) then
     Result := '此目录包含旧版或便携版 Focus Desk。新版不会覆盖它，请选择独立的新目录。';
-end;
-
-function HasUninstallParam(const ParamName: String): Boolean;
-begin
-  Result := Pos('/' + Uppercase(ParamName), Uppercase(GetCmdTail)) > 0;
-end;
-
-function IsUnattendedUninstall(): Boolean;
-begin
-  Result := HasUninstallParam('VERYSILENT') or HasUninstallParam('SUPPRESSMSGBOXES');
 end;
 
 function InitializeUninstall(): Boolean;
@@ -109,7 +107,7 @@ var
 begin
   // 不使用 [UninstallRun]：它会等待进程，但不能在 Pascal 事件中据其退出码中止卸载。
   // 用户数据若获准清除，必须由 helper 持有桌面锁和数据目录锁完成；Inno 不在 helper 退出后清目录。
-  PrepareArguments := '--prepare-uninstall --remove-user-data';
+  PrepareArguments := '--prepare-uninstall';
   Executed := Exec(
       ExpandConstant('{app}\{#AppExeName}'),
     PrepareArguments,
@@ -120,20 +118,32 @@ begin
   if (not Executed) or (ResultCode <> 0) then
   begin
     if Executed then
-    begin
-      if ResultCode = 2 then
-        ErrorMessage := '用户数据清理未完成，可能已部分清除。卸载已中止，请检查数据目录并从自己的备份恢复。'
-      else
-        ErrorMessage := 'Focus Desk 未能验证当前账户的数据归属，或数据仍在使用，无法完成清理（退出代码 ' + IntToStr(ResultCode) + '）。';
-    end
+      ErrorMessage := '程序仍在使用或桌面状态尚未确认，请先退出程序并确认桌面已恢复。'
     else
       ErrorMessage := '无法运行 Focus Desk 卸载准备程序：' + SysErrorMessage(ResultCode);
     Log(ErrorMessage + ' 未继续删除安装文件。');
-    if not IsUnattendedUninstall() then
+    if not UninstallSilent then
       MsgBox(ErrorMessage + #13#10 + '未继续删除安装文件。请先核对桌面和数据状态后重试。', mbError, MB_OK);
     Result := False;
     exit;
   end;
 
   Result := True;
+end;
+
+// Ask only after the user has confirmed the uninstall. Silent removal keeps data.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurUninstallStep = usUninstall) and (not UninstallSilent) then
+  begin
+    if MsgBox('是否同时永久清除当前账户的设置、网页登录状态和日志？' + #13#10 +
+      '默认保留数据。清除前请确认已备份数据目录内的文件。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      if not Exec(ExpandConstant('{app}\{#AppExeName}'), '--prepare-uninstall --remove-user-data',
+          ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+        MsgBox('程序将继续卸载，但数据清理未完成。请检查备份和用户数据目录。', mbError, MB_OK);
+    end;
+  end;
 end;

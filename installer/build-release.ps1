@@ -11,11 +11,12 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $repo "src\focus-desktop"
 $project = Join-Path $src "focus-desktop.csproj"
+$license = Join-Path $repo "LICENSE"
 $notices = Join-Path $repo "THIRD_PARTY_NOTICES.md"
 $iss = Join-Path $repo "installer\focus-desktop.iss"
 
 [xml]$projectXml = Get-Content -LiteralPath $project -Raw
-$version = [string]$projectXml.Project.PropertyGroup.Version
+$version = $projectXml.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid project version: $version" }
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
@@ -79,7 +80,7 @@ try {
     Write-Host "== Publish Focus Desk $version (isolated scratch) ==" -ForegroundColor Cyan
     # Keep this enabled: WPF native libraries must be embedded in the single-file app.
     & $dotnetExe publish $project -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:IncludeNativeLibrariesForSelfExtract=true `
         -o $publishDir --nologo -v q
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
@@ -87,6 +88,7 @@ try {
     if (-not (Test-Path -LiteralPath $publishedExe -PathType Leaf)) { throw "Published executable is missing: $publishedExe" }
 
     Copy-Item -LiteralPath $publishedExe -Destination (Join-Path $portableStage "focus-desktop.exe")
+    Copy-Item -LiteralPath $license -Destination $portableStage
     Copy-Item -LiteralPath $notices -Destination (Join-Path $portableStage "THIRD_PARTY_NOTICES.md")
     $null = New-Item -ItemType File -Path (Join-Path $portableStage "portable.flag")
     if ((Get-FileHash -LiteralPath (Join-Path $portableStage "focus-desktop.exe") -Algorithm SHA256).Hash -ne
@@ -98,6 +100,7 @@ try {
     Compress-Archive -LiteralPath @(
         (Join-Path $portableStage "focus-desktop.exe"),
         (Join-Path $portableStage "portable.flag"),
+        (Join-Path $portableStage "LICENSE"),
         (Join-Path $portableStage "THIRD_PARTY_NOTICES.md")
     ) -DestinationPath $zipStage -CompressionLevel Optimal
 
@@ -105,9 +108,9 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($zipStage)
     try {
         $actualEntries = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object)
-        $expectedEntries = @("THIRD_PARTY_NOTICES.md", "focus-desktop.exe", "portable.flag") | Sort-Object
+        $expectedEntries = @("LICENSE", "THIRD_PARTY_NOTICES.md", "focus-desktop.exe", "portable.flag") | Sort-Object
         if (Compare-Object -ReferenceObject $expectedEntries -DifferenceObject $actualEntries) {
-            throw "Portable ZIP entries differ from the three expected files."
+            throw "Portable ZIP entries differ from the expected files."
         }
     } finally {
         $archive.Dispose()
@@ -115,11 +118,12 @@ try {
 
     if (-not $SkipInstaller) {
         Copy-Item -LiteralPath $publishedExe -Destination (Join-Path $payloadDir "focus-desktop.exe")
+        Copy-Item -LiteralPath $license -Destination $payloadDir
         Copy-Item -LiteralPath $notices -Destination (Join-Path $payloadDir "THIRD_PARTY_NOTICES.md")
         $payloadNames = @(Get-ChildItem -LiteralPath $payloadDir -Force | ForEach-Object { $_.Name } | Sort-Object)
-        $expectedPayloadNames = @("focus-desktop.exe", "THIRD_PARTY_NOTICES.md") | Sort-Object
+        $expectedPayloadNames = @("focus-desktop.exe", "LICENSE", "THIRD_PARTY_NOTICES.md") | Sort-Object
         if (Compare-Object -ReferenceObject $expectedPayloadNames -DifferenceObject $payloadNames) {
-            throw "Installer payload contains files other than the executable and notices."
+            throw "Installer payload contains files other than the executable, license and notices."
         }
         if ((Get-FileHash -LiteralPath (Join-Path $payloadDir "focus-desktop.exe") -Algorithm SHA256).Hash -ne
             (Get-FileHash -LiteralPath $publishedExe -Algorithm SHA256).Hash) {

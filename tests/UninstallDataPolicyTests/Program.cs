@@ -21,6 +21,13 @@ var cases = new[]
     new PolicyCase("missing profile with proven identity has no data to remove", owner, owner, null, false, false, false, true)
 };
 
+if (UninstallDataPolicy.StudyFolderIsSafe(dataDir, dataDir)
+    || UninstallDataPolicy.StudyFolderIsSafe(dataDir, Path.Combine(dataDir, "docs"))
+    || UninstallDataPolicy.StudyFolderIsSafe(dataDir, @"relative")
+    || !UninstallDataPolicy.StudyFolderIsSafe(dataDir, dataDir + "-notes"))
+    throw new Exception("Study folder cleanup boundary");
+Console.WriteLine("PASS study folder cleanup boundary");
+
 foreach (var test in cases)
 {
     var path = test.DataDir ?? Path.Combine(test.LocalAppData ?? localAppData, "focus-desktop-dock");

@@ -11,6 +11,15 @@ internal static class UninstallDataPolicy
     private const string LocalDataDirectoryName = Paths.InstalledDataDirectoryName;
     private static readonly IntPtr CurrentServer = IntPtr.Zero;
 
+    internal static bool StudyFolderIsSafe(string dataDir, string studyFolder)
+    {
+        if (!Path.IsPathFullyQualified(studyFolder)) return false;
+        var root = NormalizeDirectoryPath(dataDir);
+        var study = NormalizeDirectoryPath(studyFolder);
+        return !study.Equals(root, StringComparison.OrdinalIgnoreCase)
+            && !study.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool CanRemoveUserData(string dataDir, out string reason)
     {
         reason = "无法验证用户数据归属，已保留数据。";

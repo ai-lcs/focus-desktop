@@ -22,7 +22,11 @@ function Assert-NotContains([string]$Text, [string]$Pattern, [string]$Descriptio
 }
 
 Assert-Contains $installer '#define AppName "Focus Desk"' "product name is Focus Desk"
-Assert-NotContains $installer 'MB_YESNO|RemoveUserData\s*:=' "uninstall offers no keep-data choice"
+Assert-Contains $installer 'MB_YESNO.*MB_DEFBUTTON2' "data deletion requires explicit consent"
+Assert-Contains $installer 'not UninstallSilent' "silent uninstall keeps data"
+Assert-Contains $installer 'AppMutex=focus-desktop-single-instance' "do not overwrite an active instance"
+Assert-Contains $installer 'Parameters: "--configure"' "settings shortcut"
+Assert-Contains $installer 'WebView2Installed' "browser runtime preflight"
 Assert-Contains $installer 'AppId=\{\{50D19490-82AC-42D3-95B2-F8EBEA860817\}' "Dock has its own installation identity"
 Assert-NotContains $installer 'AppId=\{\{7B3F9E2A' "legacy installation identity is never reused"
 Assert-Contains $installer 'DefaultDirName=\{autopf\}\\FocusDesk\s' "new installations use the FocusDesk directory"
@@ -31,7 +35,7 @@ Assert-Contains $installer '\[InstallDelete\]' "obsolete Dock shortcuts are remo
 Assert-Contains $installer 'function PrepareToInstall' "existing unmarked or portable installations are rejected"
 Assert-Contains $installer 'dock-install.identity' "new installation carries its own marker"
 [xml]$projectXml = Get-Content -Raw -LiteralPath (Join-Path $RepositoryRoot 'src\focus-desktop\focus-desktop.csproj')
-$expectedVersion = [regex]::Escape([string]$projectXml.Project.PropertyGroup.Version)
+$expectedVersion = [regex]::Escape($projectXml.SelectSingleNode('/Project/PropertyGroup/Version').InnerText)
 Assert-Contains $installer ('#define Version "' + $expectedVersion + '"') "Setup fallback version matches the application"
 Assert-Contains $installer 'Parameters:\s*"--first-run-if-needed";\s*Flags: nowait runasoriginaluser' "first-run eligibility is evaluated after launch as the actual user"
 Assert-NotContains $installer "ShouldLaunchFirstRun|LocalAppDataPath" "Setup does not guess the data owner from its elevated account"
@@ -42,10 +46,11 @@ $desktopLock = $app.IndexOf("DesktopSessionCoordinator.TryAcquire", [StringCompa
 if ($firstRunCheck -lt 0 -or $desktopLock -lt 0 -or $firstRunCheck -gt $desktopLock) {
     throw "The first-run data check must return before the app acquires desktop ownership."
 }
-Assert-Contains $installer "PrepareArguments\s*:=\s*'--prepare-uninstall --remove-user-data'" "every interactive and silent uninstall requests locked data cleanup"
+Assert-Contains $installer "PrepareArguments\s*:=\s*'--prepare-uninstall';" "initial check cannot delete data"
+Assert-Contains $installer "usUninstall[\s\S]*?= IDYES[\s\S]*?--prepare-uninstall --remove-user-data" "cleanup follows uninstall confirmation"
 Assert-Contains $installer "if\s+\(not\s+Executed\)\s+or\s+\(ResultCode\s*<>\s*0\)\s+then" "a failed helper blocks uninstall"
 Assert-Contains $installer "Result\s*:=\s*False;\s*exit;" "helper failure returns an uninstall refusal"
-Assert-NotContains $installer "CurUninstallStepChanged" "no post-helper uninstall callback may delete profile data"
+Assert-NotContains $installer "usPostUninstall" "no cleanup after uninstallation"
 Assert-NotContains $installer "DelTree\s*\(" "Inno never deletes profile data after the helper releases its locks"
 
 Assert-Contains $policy "Environment\.SpecialFolder\.LocalApplicationData" "data path is derived from the current process profile"

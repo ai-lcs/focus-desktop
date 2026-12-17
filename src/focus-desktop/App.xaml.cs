@@ -334,6 +334,10 @@ public partial class App : System.Windows.Application
         }
         try
         {
+            var settings = AppSettings.LoadOrDefault(out var status);
+            if (status == AppSettings.ConfigLoadStatus.Corrupt
+                || !UninstallDataPolicy.StudyFolderIsSafe(Paths.DataDir, settings.StudyFolder))
+                return 1;
             // Both guards remain held until deletion finishes; Inno must never delete this later.
             Directory.Delete(Paths.DataDir, recursive: true);
             return 0;
