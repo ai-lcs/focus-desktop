@@ -357,7 +357,7 @@ public partial class MainWindow : Window
         _focused.Stop();
         SyncHome();
         var action = _focus.HasRecoveryResponsibility
-            ? "恢复尚未确认，请退出后运行「恢复桌面」。" : "已退出专注，请重新启动。";
+            ? "请退出 Focus Desk 以完成自动恢复。若桌面仍不正常，请重新打开程序。" : "已退出专注，请重新启动。";
         MessageBox.Show($"{reason}\n\n{action}", "Focus Desk 恢复", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 #else
@@ -1278,8 +1278,10 @@ public partial class MainWindow : Window
 #endif
             _focus.Exit();
 #if FULL_DESKTOP
-            if (_focus.HasRecoveryResponsibility)
-                MessageBox.Show("系统恢复尚未确认，请在退出后运行「恢复桌面」。", "Focus Desk");
+            // Let the independent watchdog finish after the process releases its windows
+            // and leases. A modal prompt here would prevent that handoff.
+            if (_focus.HasRecoveryResponsibility && !WatchdogService.IsRunning)
+                MessageBox.Show("系统恢复尚未确认。请在退出后重新打开 Focus Desk，程序会自动重试。", "Focus Desk");
 #endif
             Application.Current.Shutdown();
         }

@@ -192,32 +192,32 @@ public static class TaskbarService
     /// </summary>
     public static bool Show()
     {
-        if (!RecoveryService.TryReadOriginalTaskbarState(out var original)) return false;
-        var restored = true;
-        try
+        if (!RecoveryService.TryReadOriginalTaskbarState(out var original, out var needsRestore)) return false;
+        if (!needsRestore) return true;
+        return TaskbarRestorePolicy.TryRestore(attempt =>
         {
-            if (original is int state) restored = SetShellState(state);
-        }
-        catch { restored = false; }
-        // Explorer may reject one change. Still undo every other change and show the trays.
-        try
-        {
-            foreach (var cls in TrayWindowClasses)
+            // Explorer may recreate its windows between attempts. Recheck all three
+            // properties each time, even if the first state change was refused.
+            var restored = true;
+            try
             {
-                var hwnd = FindWindow(cls, null);
-                if (hwnd != IntPtr.Zero && !RestoreReveal(hwnd)) restored = false;
+                if (original is int state && ReadShellState() != state) restored = SetShellState(state);
             }
-            return TaskbarRestorePolicy.TryRestore(attempt =>
+            catch { restored = false; }
+            try
             {
+                foreach (var cls in TrayWindowClasses)
+                {
+                    var hwnd = FindWindow(cls, null);
+                    if (hwnd != IntPtr.Zero && !RestoreReveal(hwnd)) restored = false;
+                }
                 ShowTaskbarsOnce();
                 Thread.Sleep(attempt == 0 ? 150 : 250);
-                return TaskbarLooksOnScreen();
-            }) && restored;
-        }
-        catch
-        {
-            return false;
-        }
+                return restored && TaskbarLooksOnScreen() && !IsRevealSuppressed()
+                    && (original == null || ReadShellState() == original);
+            }
+            catch { return false; }
+        });
     }
 
     private static void ShowTaskbarsOnce()

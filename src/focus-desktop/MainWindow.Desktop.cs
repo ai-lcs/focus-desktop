@@ -74,7 +74,7 @@ public partial class MainWindow
                 Session.Pomodoro.RecoverToPreview();
                 ReturnToFocusDesk();
                 var pending = _focus.HasRecoveryResponsibility;
-                label.Text = pending ? "恢复尚未确认，请退出后使用「恢复桌面」。" : $"尚未进入专注。{ex.Message}";
+                label.Text = pending ? "桌面还在恢复，请退出 Focus Desk 以完成自动恢复。" : $"尚未进入专注。{ex.Message}";
                 banner.Visibility = Visibility.Visible;
                 start.Content = "重新进入";
                 start.IsEnabled = !pending;

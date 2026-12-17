@@ -24,11 +24,15 @@ public static class RecoveryService
         [property: JsonPropertyName("work_right")] int? WorkRight = null,
         [property: JsonPropertyName("work_bottom")] int? WorkBottom = null,
         [property: JsonPropertyName("session_generation")] string? SessionGeneration = null,
-        [property: JsonPropertyName("original_taskbar_state")] int? OriginalTaskbarState = null);
+        [property: JsonPropertyName("original_taskbar_state")] int? OriginalTaskbarState = null,
+        [property: JsonPropertyName("desktop_change_started")] bool? DesktopChangeStarted = null);
+
+    internal static RecoverySessionSnapshot? ReadSessionSnapshot() =>
+        ReadState() is { } state ? ToSnapshot(state) : null;
 
 #if FULL_DESKTOP
     internal static bool MatchesWatchdogParent(string generation, int pid, long ticks) =>
-        ReadState() is { } state && DesktopSessionRecoveryProtocol.Matches(ToSnapshot(state), generation, pid, ticks);
+        DesktopSessionRecoveryProtocol.Matches(ReadSessionSnapshot(), generation, pid, ticks);
 #endif
 
     internal static string MarkActive(MonitorWorkAreaSnapshot? originalMonitor = null)
@@ -40,15 +44,27 @@ public static class RecoveryService
             throw new InvalidOperationException("无法取得 Focus Desk 主进程身份，不能创建恢复记录。");
         var generation = Guid.NewGuid().ToString("N");
         Paths.EnsureDirectories();
-        AtomicFile.WriteAllText(Paths.SessionStateFile,
-            JsonSerializer.Serialize(CreateState(true, appBarExpected: false,
-                processId: processId,
-                startTicks: startTicks,
-                originalMonitor: originalMonitor,
-                sessionGeneration: generation,
-                taskbarState: TaskbarService.ReadShellState())));
+        var state = CreateState(true, appBarExpected: false, processId: processId, startTicks: startTicks,
+            originalMonitor: originalMonitor, sessionGeneration: generation, taskbarState: TaskbarService.ReadShellState());
+#if FULL_DESKTOP
+        state = state with { DesktopChangeStarted = false };
+#endif
+        AtomicFile.WriteAllText(Paths.SessionStateFile, JsonSerializer.Serialize(state));
         return generation;
     }
+
+#if FULL_DESKTOP
+    // Persist intent before the first change to Explorer. Older records have no phase, so
+    // recovery must assume their taskbar may already have been hidden.
+    internal static bool TryBeginDesktopChange(string generation)
+    {
+        if (!DesktopSessionCoordinator.IsHeldByCurrentThread
+            || !TryGetCurrentProcessIdentity(out var pid, out var ticks)
+            || ReadState() is not { DesktopChangeStarted: false, AppBarExpected: false } state
+            || !DesktopSessionRecoveryProtocol.Matches(ToSnapshot(state), generation, pid, ticks)) return false;
+        return TryReplaceCurrent(state, state with { DesktopChangeStarted = true });
+    }
+#endif
 
     internal static bool TryRecordAppBarCandidate(IntPtr hwnd, MonitorWorkAreaSnapshot currentMonitor)
     {
@@ -143,6 +159,12 @@ public static class RecoveryService
             return false;
         }
 
+        if (state.DesktopChangeStarted == false && (state.AppBarExpected != false
+            || !hasParentIdentity || string.IsNullOrWhiteSpace(state.SessionGeneration)))
+        {
+            reason = "接管准备记录与窗口或进程信息不一致";
+            return false;
+        }
         if (state.AppBarExpected == true
             && (state.AppBarHwnd is null || ReadSnapshot(state) is null))
         {
@@ -203,22 +225,44 @@ public static class RecoveryService
         var current = ReadState();
         if (!Matches(current, expectedSession)) return false;
 
-        Paths.EnsureDirectories();
-        AtomicFile.WriteAllText(Paths.SessionStateFile,
-            JsonSerializer.Serialize(CreateState(false, appBarExpected: false,
-                sessionGeneration: current!.SessionGeneration)));
-        return true;
+        return TryReplaceCurrent(current!, CreateState(false, appBarExpected: false,
+            sessionGeneration: current!.SessionGeneration));
+    }
+
+    private static bool TryReplaceCurrent(SessionState expected, SessionState next)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = ReadState();
+            if (current == null && attempt < 3)
+            {
+                Thread.Sleep(40 << attempt);
+                continue;
+            }
+            if (current != expected) return false;
+            try
+            {
+                AtomicFile.WriteAllText(Paths.SessionStateFile, JsonSerializer.Serialize(next));
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 3) return false;
+                Thread.Sleep(40 << attempt);
+            }
+        }
     }
 
     public static bool WasActiveLastTime()
     {
         try
         {
-            using var stream = new FileStream(Paths.SessionStateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = new FileStream(Paths.SessionStateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("focus_mode_active", out var active)
-                && active.ValueKind == JsonValueKind.True;
+            // Only an explicit false is a clean marker. Never overwrite an unknown schema.
+            return document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("focus_mode_active", out var active)
+                || active.ValueKind != JsonValueKind.False;
         }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
@@ -297,8 +341,7 @@ public static class RecoveryService
         var parentExited = IsProcessIdentityExited(parentPid, parentStartTicks);
         var hwndDestroyed = parentExited && AppBarWindowService.IsOriginalWindowDestroyed(
             new IntPtr(hwnd), parentPid, parentStartTicks);
-        if (hwndDestroyed) AppBarWindowService.TryRestoreWorkArea(monitorSnapshot);
-        var workAreaMatches = AppBarWindowService.WorkAreaMatches(monitorSnapshot);
+        var workAreaMatches = hwndDestroyed && ConfirmWorkArea(monitorSnapshot);
         if (!CanConfirmAppBarReleased(parentExited, hwndDestroyed, workAreaMatches))
         {
             reason = $"AppBar 尚未确认释放：父进程已退出={parentExited}，原窗口已销毁={hwndDestroyed}，工作区已还原={workAreaMatches}";
@@ -358,8 +401,7 @@ public static class RecoveryService
 
         var hwndDestroyed = AppBarWindowService.IsOriginalWindowDestroyed(
             new IntPtr(hwnd), processId, startTicks);
-        if (hwndDestroyed) AppBarWindowService.TryRestoreWorkArea(monitorSnapshot);
-        var workAreaMatches = AppBarWindowService.WorkAreaMatches(monitorSnapshot);
+        var workAreaMatches = hwndDestroyed && ConfirmWorkArea(monitorSnapshot);
         if (!CanConfirmOwnedAppBarReleased(true, hwndDestroyed, workAreaMatches))
         {
             reason = $"AppBar 尚未确认释放：原窗口已销毁={hwndDestroyed}，工作区已还原={workAreaMatches}";
@@ -368,6 +410,18 @@ public static class RecoveryService
 
         reason = "本进程原 AppBar 窗口已销毁且显示器工作区已恢复";
         return true;
+    }
+
+    private static bool ConfirmWorkArea(MonitorWorkAreaSnapshot monitor)
+    {
+        // Explorer updates the work area asynchronously after both bars have closed.
+        // TryRestoreWorkArea only repairs our bottom expansion on the same monitor.
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(100 * attempt);
+            if (AppBarWindowService.TryRestoreWorkArea(monitor)) return true;
+        }
+        return false;
     }
 
     internal static bool CanConfirmAppBarReleased(bool parentExited, bool hwndDestroyed,
@@ -386,7 +440,7 @@ public static class RecoveryService
     {
         try
         {
-            using var stream = new FileStream(Paths.SessionStateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = new FileStream(Paths.SessionStateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return JsonSerializer.Deserialize<SessionState>(stream);
         }
         catch { return null; }
@@ -415,15 +469,17 @@ public static class RecoveryService
             sessionGeneration, taskbarState);
     }
 
-    internal static bool TryReadOriginalTaskbarState(out int? shellState)
+    internal static bool TryReadOriginalTaskbarState(out int? shellState, out bool needsRestore)
     {
         shellState = null;
+        needsRestore = false;
         if (!DesktopSessionCoordinator.IsHeldByCurrentThread
             || !TryGetRecoverableSession(out var session, out _)) return false;
         if (session == null) return true;
         var state = ReadState();
         if (!Matches(state, session)) return false;
-        shellState = state!.OriginalTaskbarState;
+        needsRestore = state!.DesktopChangeStarted != false;
+        shellState = state.OriginalTaskbarState;
         return shellState is null or (>= 0 and <= 3);
     }
 

@@ -181,32 +181,25 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        if (_options.Configure && RecoveryService.WasActiveLastTime())
+        // Both normal launch and configuration recover an interrupted session first.
+        // Leave the user in login preparation after a repair instead of locking again.
+        var interrupted = RecoveryService.WasActiveLastTime();
+        if (interrupted)
         {
-            WpfMessageBox.Show("上次专注尚未恢复。请先运行「恢复桌面」，然后再打开设置。", "Focus Desk");
-            Shutdown(1);
-            return;
-        }
-        _focus = new FocusModeService();
-
-        // 自愈：上次非正常退出（脏标志残留）→ 先恢复系统状态再继续启动
-        if (RecoveryService.WasActiveLastTime())
-        {
-            CrashReporter.Write(new InvalidOperationException("上次会话残留 focus_mode_active=true，开始尝试自愈恢复"),
-                "startup-self-heal");
-            _focus.Recover();
-            if (RecoveryService.WasActiveLastTime())
+            var confirmed = RecoveryService.TryGetRecoverableSession(out var previous, out var reason)
+                && RecoveryService.TryConfirmRecovery(TaskbarService.Show(), previous, out reason);
+            if (!confirmed || !RecoveryService.TryMarkCleanIfCurrent(previous))
             {
-                RecoveryService.TryConfirmAppBarReleased(null, null, out var recoveryReason);
-                WpfMessageBox.Show(
-                    $"上次 Focus Desk 会话的 AppBar 恢复状态无法确认。任务栏已尽力恢复，恢复标记仍保留，Focus Desk 不会进入锁定模式。\n\n{recoveryReason}\n\n请恢复原显示器布局并释放同一边缘的其他桌面栏，再运行 --restore 重试。",
+                if (confirmed) reason = "桌面已恢复，但暂时无法更新恢复记录。";
+                WpfMessageBox.Show($"无法确认上次桌面已完全恢复，记录已保留。本次不会进入专注。\n\n{reason}\n\n请检查任务栏与显示器布局后重新打开 Focus Desk。",
                     "Focus Desk 恢复未完成", WpfMessageBoxButton.OK, WpfMessageBoxImage.Warning);
-                Shutdown();
+                Shutdown(1);
                 return;
             }
+            SmokeLog("startup: interrupted session recovered");
         }
 
-        // 配置：新安装写入 configured:false，避免默认白名单被误判为 legacy。
+        _focus = new FocusModeService();
         var settings = AppSettings.LoadOrDefault(out var configStatus);
         try
         {
@@ -258,7 +251,7 @@ public partial class App : System.Windows.Application
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             main.ConfigureDock(settings, true);
             main.Show();
-            await main.PrepareDesktopAsync(!needsSetup && FirstRunSetup.IsSetupComplete());
+            await main.PrepareDesktopAsync(!interrupted && !needsSetup && FirstRunSetup.IsSetupComplete());
         }
         catch (Exception ex)
         {

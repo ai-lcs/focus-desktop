@@ -69,7 +69,7 @@ public static class WatchdogService
         }
         catch (Exception ex)
         {
-            // watchdog 是增强层，启动失败不阻塞锁定（原有恢复链仍在）
+            // 完整版还会核对就绪信号，启动失败时不得接管。
             CrashReporter.Write(ex, "watchdog-launch-failed");
         }
     }
@@ -136,92 +136,62 @@ public static class WatchdogService
                 return 1;
             using (ready) ready.Set();
 #endif
-            for (; ; )
+            // The process handle signals immediately on exit, even between polling ticks.
+            try
             {
-                Thread.Sleep(2000);
-                // GetProcessById 在进程不存在时抛 ArgumentException——用 try 判存活
-                bool parentAlive;
-                try
+                using var parent = Process.GetProcessById(parentPid);
+                if (parent.StartTime.ToUniversalTime().Ticks == expectedStartTicks)
                 {
-                    using var parent = Process.GetProcessById(parentPid);
-                    parentAlive = !parent.HasExited;
-                    if (parentAlive)
-                    {
-                        try
-                        {
-                            parentAlive = parent.StartTime.ToUniversalTime().Ticks == expectedStartTicks;
-                        }
-                        catch
-                        {
-                            // 无法核对身份时宁可继续等待，避免误把新进程当成旧宿主。
-                        }
-                    }
+                    while (!parent.WaitForExit(2000))
+                        if (!RecoveryService.WasActiveLastTime()) return 0;
                 }
-                catch (ArgumentException) { parentAlive = false; }
-                catch (InvalidOperationException) { parentAlive = false; }
-                var flag = RecoveryService.WasActiveLastTime();
+            }
+            catch (ArgumentException) { } // Parent already exited.
+            catch (InvalidOperationException) { }
 
-                if (!parentAlive)
-                {
-                    // 主进程消失：恢复前先取得两个协调锁，再逐次核对 generation 和进程身份。
-                    if (flag)
+            // Explorer and profile locks can lag behind process termination. Never sleep
+            // while holding either lease. Each attempt revalidates the original owner.
+            string reason = "";
+            foreach (var delay in new[] { 0, 200, 600, 1500, 3000, 6000 })
+            {
+                if (delay > 0) Thread.Sleep(delay);
+                if (!RecoveryService.WasActiveLastTime()) return 0;
+                if (!DesktopSessionCoordinator.TryAcquire(out var desktop, out reason)) continue;
+                using var desktopLease = desktop;
+                if (!ProfileUsageLease.TryAcquire(Paths.DataDir, out var profile, out reason)) continue;
+                using var profileLease = profile;
+                var current = RecoveryService.ReadSessionSnapshot();
+                if (current == null) continue;
+                if (!DesktopSessionRecoveryProtocol.Matches(current, expectedGeneration, parentPid, expectedStartTicks))
+                    return 0; // Another instance already recovered or owns a different generation.
+
+                reason = "任务栏或会话身份未确认";
+                var cleaned = DesktopSessionRecoveryProtocol.TryRunWatchdogRecovery(
+                    () => RecoveryService.TryGetRecoverableSession(out var session, out _) ? session : null,
+                    expectedGeneration, parentPid, expectedStartTicks,
+                    RecoveryService.IsProcessIdentityExited,
+                    TaskbarService.Show,
+                    session => RecoveryService.TryConfirmAppBarReleased(
+                        session.ParentProcessId, session.ParentStartTicks, out reason),
+                    session =>
                     {
-                        if (!DesktopSessionCoordinator.TryAcquire(out var desktopLease, out _)) return 1;
-                        using (desktopLease!)
-                        {
-                            if (!ProfileUsageLease.TryAcquire(Paths.DataDir, out var profileLease, out _))
-                                return 1;
-                            using (profileLease!)
-                            {
-                                var recoveryReason = "会话 generation、主进程身份或恢复状态已变化";
-                                var markerCleaned = DesktopSessionRecoveryProtocol.TryRunWatchdogRecovery(
-                                    () => RecoveryService.TryGetRecoverableSession(out var session, out _)
-                                        ? session
-                                        : null,
-                                    expectedGeneration,
-                                    parentPid,
-                                    expectedStartTicks,
-                                    RecoveryService.IsProcessIdentityExited,
-                                    () =>
-                                    {
-                                        var restored = TaskbarService.Show();
-                                        if (!restored) recoveryReason = "任务栏恢复未确认";
-                                        return restored;
-                                    },
-                                    session => RecoveryService.TryConfirmAppBarReleased(
-                                        session.ParentProcessId, session.ParentStartTicks, out recoveryReason),
-                                    session =>
-                                    {
-                                        var clean = RecoveryService.TryMarkCleanIfCurrent(session);
-                                        if (!clean) recoveryReason = "会话身份在清理恢复标记前发生变化";
-                                        return clean;
-                                    });
-                                try
-                                {
-                                    CrashReporter.Write(
-                                        new InvalidOperationException(markerCleaned
-                                            ? $"主进程(pid={parentPid})非正常退出；watchdog 已取得会话协调权并确认恢复：{recoveryReason}"
-                                            : $"主进程(pid={parentPid})非正常退出；watchdog 未确认当前会话恢复，保留恢复标记：{recoveryReason}"),
-                                        markerCleaned ? "watchdog-recovered" : "watchdog-recovery-incomplete");
-                                }
-                                catch { }
-                                return markerCleaned ? 0 : 1;
-                            }
-                        }
-                    }
-                    return 0; // 使命完成（或无事发生），退出
-                }
-
-                if (!flag && parentAlive)
+                        if (RecoveryService.TryMarkCleanIfCurrent(session)) return true;
+                        reason = "本次会话恢复记录未能更新";
+                        return false;
+                    });
+                if (cleaned)
                 {
-                    // 正常退出路径：主进程清了标志但还没来得及杀我们（race），退场
+                    App.SmokeLog($"watchdog recovered parent={parentPid}");
                     return 0;
                 }
-                // parentAlive && flag=true：session 进行中，继续守望
             }
+            CrashReporter.Write(new InvalidOperationException($"自动恢复重试后仍未确认，记录已保留。{reason}"),
+                "watchdog-recovery-incomplete");
+            return 1;
         }
-        catch
+        catch (Exception ex)
         {
+            CrashReporter.Write(ex, "watchdog-failed");
             return 1;
         }
     }

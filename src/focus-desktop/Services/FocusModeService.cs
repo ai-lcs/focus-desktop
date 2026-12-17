@@ -113,6 +113,8 @@ public sealed class FocusModeService
 #if FULL_DESKTOP
             if (!WatchdogService.IsRunning || _mainWindow?.CanEnterDesktop != true)
                 throw new InvalidOperationException("首页、退出入口或恢复进程不可用，已取消进入专注。");
+            if (!RecoveryService.TryBeginDesktopChange(generation))
+                throw new InvalidOperationException("无法确认桌面恢复记录，已取消进入专注。");
             _desktopTouched = true;
 #endif
             if (!TaskbarService.Hide(releaseReservation: HasNavigation))

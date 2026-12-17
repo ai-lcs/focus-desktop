@@ -27,6 +27,13 @@ internal static class AlphaChecks
             ready.Set();
             return finish.WaitOne(TimeSpan.FromSeconds(10)) ? 0 : 1;
         }
+        if (args is ["--recovery-checks"])
+        {
+            if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "focus-desktop-data"))) return 2;
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "portable.flag"), "");
+            if (Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "focus-desktop-data")) return 2;
+            return RecoveryChecks.Run();
+        }
         if (args.Length != 1 || Directory.Exists(Path.Combine(AppContext.BaseDirectory, "focus-desktop-data")))
             throw new Exception("Use a fresh desktop test build and evidence directory.");
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "portable.flag"), "");
