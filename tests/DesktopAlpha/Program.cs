@@ -27,8 +27,11 @@ internal static class AlphaChecks
             ready.Set();
             return finish.WaitOne(TimeSpan.FromSeconds(10)) ? 0 : 1;
         }
-        if (args.Length != 1 || Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "alpha-data")
-            || Directory.Exists(Paths.DataDir)) throw new Exception("Use a fresh Alpha test build and evidence directory.");
+        if (args.Length != 1 || Directory.Exists(Path.Combine(AppContext.BaseDirectory, "focus-desktop-data")))
+            throw new Exception("Use a fresh desktop test build and evidence directory.");
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "portable.flag"), "");
+        if (Paths.DataDir != Path.Combine(AppContext.BaseDirectory, "focus-desktop-data"))
+            throw new Exception("Tests require the isolated portable product.");
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var xml = System.Xml.Linq.XDocument.Load(Path.Combine(AppContext.BaseDirectory, "ProductApp.xaml"));
         System.Xml.Linq.XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -63,6 +66,15 @@ internal static class AlphaChecks
         }
 
         Check(AppOptions.Parse(["--configure"]).Configure && AppOptions.Parse(["--restore"]).Restore, "separate switches");
+        Paths.EnsureDirectories();
+        File.WriteAllText(Path.Combine(Paths.DataDir, "setup_done.flag"), DateTimeOffset.Now.ToString("O"));
+        Check(!FirstRunSetup.IsSetupComplete(), "a 2.x marker never triggers automatic 3.0 takeover");
+        Check(AppOptions.IsProductLaunch([]) && AppOptions.IsProductLaunch(["--configure"])
+            && AppOptions.IsProductLaunch(["--restore"]) && AppOptions.IsProductLaunch(["--first-run-if-needed"])
+            && !AppOptions.IsProductLaunch(["--preview"]) && !AppOptions.IsProductLaunch(["--bad"])
+            && !AppOptions.IsProductLaunch(["--restore", "--configure"]), "reject unexpected or ambiguous product switches");
+        Check(!new AppSettings { StudyFolder = Path.Combine(root, "missing") }.CanStartDesktop(),
+            "missing study folder requires repair before entry");
         var wizard = new SetupWizard(new AppSettings { Configured = false }, null);
         AppSettings? saved = null;
         wizard.Completed += config => saved = config;
@@ -121,9 +133,31 @@ internal static class AlphaChecks
         cfg = AppSettings.LoadOrDefault();
         Check(cfg.FocusQuote == "潮汐之间，专心学习" && cfg.Sites?.Last().Title == "学习资料库", "reconfigure existing profile");
 
+        var assets = Directory.CreateDirectory(Path.Combine(Paths.DataDir, "assets"));
+        File.Copy(Path.Combine(root, "sites.png"), Path.Combine(assets.FullName, "old.png"));
+        var appearance = new HomeAppearance();
+        var appearancePath = Path.Combine(Paths.DataDir, "appearance.json");
+        await appearance.ImportLegacyAsync(@"..\assets\old.png");
+        Check(!File.Exists(appearancePath), "legacy wallpaper rejects paths outside the asset name");
+        await appearance.ImportLegacyAsync("old.png");
+        Check(File.Exists(appearancePath) && File.Exists(Path.Combine(assets.FullName, "old.png")),
+            "legacy wallpaper imported without moving the original");
+        appearance.Remove();
+        await appearance.ImportLegacyAsync("old.png");
+        Check(!Directory.EnumerateFiles(Path.Combine(Paths.DataDir, "wallpaper")).Any(),
+            "clearing a wallpaper overrides legacy import");
+
         var focus = new FocusModeService();
         var web = new WebTabService();
+        var fixturePath = Path.Combine(root, "SidebarFixture.exe");
+        var fixture = new ExternalAppEntry
+        {
+            Kind = ExternalAppEntry.ExecutableKind, DisplayName = "侧栏测试", ExecutablePath = fixturePath,
+            Id = ExternalAppEntry.CreateWin32StableId(fixturePath, null, null)
+        };
+        cfg.ExternalApps = [fixture];
         var main = new MainWindow(AppOptions.Parse([]), focus, web, cfg);
+        Check(main.Title == "Focus Desk", "product window title");
         main.WindowState = WindowState.Normal;
         main.Width = 1200;
         main.Height = 720;
@@ -139,6 +173,10 @@ internal static class AlphaChecks
         Check(calls == 1 && !main.CanEnterDesktop, "disabled native exit blocks entry");
         header.IsEnabled = true;
         Check(calls == 1 && main.CanEnterDesktop && !focus.IsActive && web.Tabs.Count <= 5, "unlocked login and native exit ready");
+        main.WindowState = WindowState.Minimized;
+        Check(!main.CanEnterDesktop, "minimized window blocks entry");
+        main.WindowState = WindowState.Normal;
+        await Task.Delay(150);
         var home = (Microsoft.Web.WebView2.WinForms.WebView2)typeof(MainWindow).GetField("_homeView", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(main)!;
         Check(await home.ExecuteScriptAsync("document.getElementById('softwareManager').disabled") == "true", "software settings frozen");
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -164,13 +202,22 @@ internal static class AlphaChecks
             controls.Close();
         }
         using var keyboard = new KeyboardGuardService();
-        var dock = new DockWindow(main, focus, [], keyboard, false);
+        var dock = new DockWindow(main, focus, [fixture], keyboard, false);
         var navigation = main.MainLayout.Children.Cast<UIElement>().ToArray();
         try
         {
             Check(dock.TryShowDock(false), "show native bars without AppBar");
             await Task.Delay(250);
-            Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "empty rail with detached exit");
+            Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "software rail with detached exit");
+            var rail = Field<Dictionary<string, Button>>(Field<object>(main, "_bars"), "_apps");
+            var software = rail[fixture.Id];
+            Check(software.IsVisible && Window.GetWindow(software) == dock
+                && System.Windows.Automation.AutomationProperties.GetAutomationId(software) == "app_" + fixture.Id,
+                "configured app is on the detached product sidebar");
+            var tabCount = web.Tabs.Count;
+            Click(software);
+            Check(Field<TextBlock>(main, "_softwareNotice").Text.Contains("进入专注模式")
+                && !focus.IsActive && web.Tabs.Count == tabCount, "sidebar click before takeover reports restriction without adding a tab");
             Check(main.MainLayout.ColumnDefinitions[0].ActualWidth == 0 && main.MainLayout.RowDefinitions[0].ActualHeight == 0,
                 "detached navigation leaves no duplicate inset");
             await Capture(System.Windows.Application.Current.Windows.OfType<TopBarWindow>().Single(), "topbar");
@@ -182,7 +229,7 @@ internal static class AlphaChecks
         Check(navigation.All(main.MainLayout.Children.Contains) && main.CanEnterDesktop
             && Math.Abs(main.MainLayout.ColumnDefinitions[0].ActualWidth - 88) < 1
             && Math.Abs(main.MainLayout.RowDefinitions[0].ActualHeight - 52) < 1,
-            "empty rail and exit restored after release");
+            "software rail and exit restored after release");
 
         await LayoutChecks.CheckWindowsAsync(main, Check);
         var timer = main.CurrentSession.Pomodoro;

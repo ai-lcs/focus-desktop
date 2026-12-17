@@ -33,7 +33,7 @@ internal sealed class PreviewBars
     private readonly Button _add;
     private readonly TextBlock _brand;
     private readonly TextBlock _exitLabel;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private readonly Button _exit;
     internal bool ExitReady => _exit.IsVisible && _exit.IsEnabled && _exit.IsHitTestVisible
         && _exit.ActualWidth > 0 && _exit.ActualHeight > 0;
@@ -96,10 +96,9 @@ internal sealed class PreviewBars
 
     public void UpdateClock(string time, string mini)
     {
-        _clock.Text = time;
-        _timer.Text = mini;
+        if (_clock.Text != time) _clock.Text = time;
+        if (_timer.Text != mini) _timer.Text = mini;
         _mini.Visibility = mini.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        FitHeader();
     }
 
     public PreviewBars(Action<string, string> send, FrameworkElement controls, FrameworkElement battery)
@@ -113,7 +112,7 @@ internal sealed class PreviewBars
         Header.Children.Add(new Border { Background = Line, Height = 1, VerticalAlignment = VerticalAlignment.Bottom });
         var bar = new DockPanel { Margin = new Thickness(12, 0, 12, 1) };
         Header.Children.Add(bar);
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
         Header.MouseLeftButtonDown += (_, e) =>
         {
             if (Window.GetWindow(Header) is not { } window) return;
@@ -149,7 +148,7 @@ internal sealed class PreviewBars
         var system = Row(_mini, ActionButton(Icon("volume", 19), "音量", "volume"),
             ActionButton(Icon("sun", 19), "亮度", "sun"), battery, Label("86%", 13), Divider(),
 #endif
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             _exit =
 #endif
             ActionButton(Row(Icon("exit", 16), exitLabel), "退出", "exit"));
@@ -164,6 +163,7 @@ internal sealed class PreviewBars
         bar.Children.Add(_fixed);
         bar.Children.Add(_tabs);
         Header.SizeChanged += (_, _) => FitHeader();
+        _mini.IsVisibleChanged += (_, _) => FitHeader();
         _tabs.SizeChanged += (_, _) => FitTitles();
 
         Sidebar.Children.Add(new Border { Background = Line, Width = 1, HorizontalAlignment = HorizontalAlignment.Right });

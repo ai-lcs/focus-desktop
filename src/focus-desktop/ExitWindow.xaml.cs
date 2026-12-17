@@ -32,7 +32,7 @@ public partial class ExitWindow : Window
         _expected = phrase.Trim();
         PhraseText.Text = phrase;
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI");
         InputMethod.SetIsInputMethodEnabled(InputBox, true);
         InputBox.TextChanged += (_, _) =>
@@ -81,7 +81,7 @@ public partial class ExitWindow : Window
         };
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private void RefreshSession()
     {
         if (Owner is not MainWindow main) return;
@@ -97,7 +97,7 @@ public partial class ExitWindow : Window
     private void UpdateExitState()
     {
         var blocked = HardFocus.BlocksExitInput(_previewMode);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         ConfirmButton.IsEnabled = !blocked;
         RefreshSession();
 #endif
@@ -165,7 +165,7 @@ public partial class ExitWindow : Window
     protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
     {
         base.OnKeyDown(e);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (e.Handled || e.Key == Key.ImeProcessed) return;
 #endif
         if (e.Key == Key.Escape) { DialogResult = false; e.Handled = true; }

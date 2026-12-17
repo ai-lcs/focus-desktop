@@ -12,7 +12,7 @@ public sealed class FocusModeService
     private string? _sessionGeneration;
     private bool _entering;
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private bool HasNavigation => _mainWindow != null;
     private bool _desktopTouched;
     private bool _entryCancelled;
@@ -67,7 +67,7 @@ public sealed class FocusModeService
     public async Task EnterAsync()
     {
         if (IsActive || _entering) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (HasRecoveryResponsibility)
             throw new InvalidOperationException("桌面恢复尚未确认，不能重新进入专注。");
         _entryCancelled = false;
@@ -87,7 +87,7 @@ public sealed class FocusModeService
 
             var generation = RecoveryService.MarkActive(originalMonitor);
             _sessionGeneration = generation;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             await WatchdogService.LaunchConfirmedAsync(generation, () =>
             {
                 // Entry checks the process again before committing. After that, fail open.
@@ -105,12 +105,12 @@ public sealed class FocusModeService
                 _dock = new DockWindow(_mainWindow, this, _dockEntries, _keyboard, fullScreen: true);
                 _dockReleaseConfirmed = false;
                 await _dock.CaptureCurrentPlacementsAsync();
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
                 if (_entryCancelled) return;
 #endif
                 if (_sessionGeneration != generation) return;
             }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!WatchdogService.IsRunning || _mainWindow?.CanEnterDesktop != true)
                 throw new InvalidOperationException("首页、退出入口或恢复进程不可用，已取消进入专注。");
             _desktopTouched = true;
@@ -118,12 +118,12 @@ public sealed class FocusModeService
             if (!TaskbarService.Hide(releaseReservation: HasNavigation))
                 throw new InvalidOperationException("任务栏隐藏操作未能确认，已取消专注模式。");
             if (HasNavigation) await Task.Delay(120);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (_entryCancelled || !WatchdogService.IsRunning)
                 throw new InvalidOperationException("桌面接管已取消或恢复进程已退出。");
 #endif
             if (_sessionGeneration != generation) return;
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
             _keyboard.Install();
 #endif
             if (!StartDock(_registerAppBarWhenActive))
@@ -132,7 +132,7 @@ public sealed class FocusModeService
                 && (_mainWindow == null || !TryGetAppBarLayout(out var layout)
                     || !AppBarWindowService.ExpandFocusWorkArea(_mainWindow, layout.WorkArea)))
                 throw new InvalidOperationException("完整工作区未能设置，已取消专注模式。");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (_entryCancelled || !WatchdogService.IsRunning || _mainWindow?.CanEnterDesktop != true)
                 throw new InvalidOperationException("常驻导航或恢复进程未就绪。");
             _keyboard.Install();
@@ -150,7 +150,7 @@ public sealed class FocusModeService
     public void Exit()
     {
         if (!IsActive && !_entering && _dock == null) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_desktopTouched && _mainWindow != null) WindowTransitions.SetVisible(_mainWindow, false);
         Recover();
 #else
@@ -169,7 +169,7 @@ public sealed class FocusModeService
 
     public void Recover()
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _entryCancelled = true;
         try { RecoverDesktop(); }
         finally { _mainWindow?.CurrentSession.Pomodoro.RecoverToPreview(); }
@@ -185,12 +185,12 @@ public sealed class FocusModeService
         var hasOwnedDock = _dock != null;
         var dockReleased = hasOwnedDock ? ReleaseDock() : _dockReleaseConfirmed;
         var sessionReadable = RecoveryService.TryGetRecoverableSession(out var session, out _);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         // A failed handshake must not touch the shell. A previous process still needs recovery.
         if (_sessionGeneration != null && !_desktopTouched)
         {
             if (sessionReadable && session?.Generation == _sessionGeneration)
-                CompleteRecovery(true, dockReleased, session, "alpha-before-desktop");
+                CompleteRecovery(true, dockReleased, session, "before-desktop");
             return;
         }
         if (!sessionReadable || session == null
@@ -220,7 +220,7 @@ public sealed class FocusModeService
     private bool StartDock(bool registerAppBar)
     {
         if (!HasNavigation) return true;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_dock != null) return !_dock.IsClosed && (_dock.IsNavigationShown || _dock.TryShowDock(registerAppBar));
 #else
         if (_dock != null) return !_dock.IsClosed && (_dock.IsVisible || _dock.TryShowDock(registerAppBar));
@@ -268,10 +268,10 @@ public sealed class FocusModeService
     private void CompleteRecovery(bool taskbarRestored, bool dockReleased,
         RecoverySessionSnapshot? session, string source)
     {
-        if (CanMarkRecoveryClean(taskbarRestored, dockReleased)
+        if (!_keyboard.IsInstalled && CanMarkRecoveryClean(taskbarRestored, dockReleased)
             && RecoveryService.TryMarkCleanIfCurrent(session))
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             _desktopTouched = false;
 #endif
             _sessionGeneration = null;
@@ -280,6 +280,6 @@ public sealed class FocusModeService
         }
 
         CrashReporter.Write(new InvalidOperationException(
-            $"恢复状态未确认：任务栏={taskbarRestored}，Dock/AppBar={dockReleased}；保留恢复标记。"), source);
+            $"恢复状态未确认：任务栏={taskbarRestored}，Dock/AppBar={dockReleased}，键盘钩子释放={!_keyboard.IsInstalled}；保留恢复标记。"), source);
     }
 }

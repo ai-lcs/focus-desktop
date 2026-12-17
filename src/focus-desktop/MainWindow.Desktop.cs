@@ -1,4 +1,4 @@
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,7 +14,8 @@ public partial class MainWindow
     private readonly Stopwatch _focused = new();
     internal FocusSession CurrentSession => Session;
     internal TimeSpan FocusElapsed => _focused.Elapsed;
-    internal bool CanEnterDesktop => !_closed && IsVisible && _homeReady && _bars.ExitReady;
+    internal bool CanEnterDesktop => !_closed && IsVisible && WindowState != WindowState.Minimized
+        && _homeReady && _bars.ExitReady;
 
     internal async Task PrepareDesktopAsync(bool automatic)
     {

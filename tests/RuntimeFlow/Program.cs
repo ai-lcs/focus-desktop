@@ -136,7 +136,7 @@ internal sealed partial class RuntimeApp : System.Windows.Application
             settings.Save();
             WebTabService.ProcessFailed += kind => Console.Error.WriteLine($"RuntimeFlow WebView process failure: {kind}");
             Console.WriteLine("RuntimeFlow: constructing main window");
-            main = new MainWindow(new AppOptions(true, false, false, true), focus);
+            main = new MainWindow(new AppOptions(true, false, false, true), focus, new WebTabService(), settings);
             main.Show();
             Console.WriteLine("RuntimeFlow: main window shown");
             if (e.Args.Contains("--slow-launch"))

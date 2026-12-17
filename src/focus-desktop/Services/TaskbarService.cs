@@ -251,24 +251,8 @@ public static class TaskbarService
             if (!IsWindowVisible(hwnd)) return false;
             if (!GetWindowRect(hwnd, out var r)) return false;
 
-            var w = r.Right - r.Left;
-            var h = r.Bottom - r.Top;
-            var sw = GetSystemMetrics(SM_CXSCREEN);
-            var sh = GetSystemMetrics(SM_CYSCREEN);
-            if (sw <= 0 || sh <= 0) return true; // 拿不到屏幕尺寸：宁可放过，不重启 explorer
-
-            // 自动隐藏任务栏：可见但贴边细条
-            if (h > 0 && h < 20 && w > sw / 2) return true;
-
-            // 横向任务栏（底部或顶部停靠）
-            var bottomOk = r.Bottom >= sh - 4;
-            var topOk = r.Top <= 4;
-            if (w > sw / 2 && h >= 20 && (bottomOk || topOk)) return true;
-
-            // 竖向任务栏（左/右停靠，罕见）
-            if (h > sh / 2 && w >= 20 && (r.Left <= 4 || r.Right >= sw - 4)) return true;
-
-            return false;
+            return TaskbarRestorePolicy.IsOnScreen(r.Left, r.Top, r.Right, r.Bottom,
+                GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         }
         catch
         {

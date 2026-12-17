@@ -9,23 +9,21 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>focus-desktop</AssemblyName>
     <RootNamespace>focus_desktop</RootNamespace>
-    <Version>2.1.5</Version>
+    <Version>3.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\focus.ico</ApplicationIcon>
-    <!-- 双布局（Public v1）：portable.flag 存在 → 数据在 exe 旁；否则 %LOCALAPPDATA%\focus-desktop -->
+    <!-- portable.flag 存在时使用程序旁的数据目录，否则沿用已安装版配置。 -->
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <Product>Focus Desk</Product>
     <Description>专注学习环境（Soft Kiosk）：白名单浏览器 + 学习文件 + 番茄钟</Description>
     <Copyright>MIT License</Copyright>
-    <AssemblyVersion>2.1.5.0</AssemblyVersion>
-    <FileVersion>2.1.5.0</FileVersion>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <FileVersion>3.0.0.0</FileVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(FocusPreview)' == 'Backend' or '$(FocusPreview)' == 'A2' or '$(FocusPreview)' == 'Integration'">
     <DefineConstants>$(DefineConstants);FOCUS_PREVIEW</DefineConstants>
-    <Version>3.0.0-preview</Version>
-    <FileVersion>3.0.0.0</FileVersion>
-    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <InformationalVersion>$(Version)-preview</InformationalVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(FocusPreview)' == 'A2'">
     <DefineConstants>$(DefineConstants);A2_PREVIEW</DefineConstants>
@@ -36,14 +34,15 @@
   <PropertyGroup Condition="'$(FocusPreview)' == 'Integration' and '$(StartupProbe)' == 'true'">
     <DefineConstants>$(DefineConstants);STARTUP_PROBE</DefineConstants>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(FocusPreview)' == 'DesktopAlpha'">
-    <DefineConstants>$(DefineConstants);INTEGRATION;DESKTOP_ALPHA</DefineConstants>
-    <Version>3.0.0-alpha</Version>
-    <FileVersion>3.0.0.0</FileVersion>
-    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+  <PropertyGroup Condition="'$(FocusPreview)' == ''">
+    <DefineConstants>$(DefineConstants);INTEGRATION;FULL_DESKTOP</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(FocusPreview)' == 'Integration' or '$(FocusPreview)' == 'DesktopAlpha'">
-    <InternalsVisibleTo Include="DesktopAlpha" Condition="'$(FocusPreview)' == 'DesktopAlpha'" />
+  <Target Name="ValidateFocusPreview" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(FocusPreview)' != '' and '$(FocusPreview)' != 'Integration' and '$(FocusPreview)' != 'A2' and '$(FocusPreview)' != 'Backend'"
+           Text="Unsupported FocusPreview. Use Integration, A2 or Backend for an isolated preview, or omit for Focus Desk." />
+  </Target>
+  <ItemGroup Condition="'$(FocusPreview)' == 'Integration' or '$(FocusPreview)' == ''">
+    <InternalsVisibleTo Include="DesktopAlpha" Condition="'$(FocusPreview)' == ''" />
     <EmbeddedResource Include="Frontend/**/*" Exclude="Frontend/preview/mock.js;Frontend/preview/native.js">
       <LogicalName>ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

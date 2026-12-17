@@ -12,7 +12,7 @@ namespace focus_desktop;
 /// <summary>Small, non-owned launcher for the frozen external-app list.</summary>
 internal sealed class DockWindow : Window
 {
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoSize = 0x0001;
@@ -26,7 +26,7 @@ internal sealed class DockWindow : Window
     private readonly FocusModeService _focus;
     private readonly ExternalAppWindowService _windows;
     private readonly AppBarWindowService _appBar;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal ExternalAppWindowService Windows => _windows;
     private bool _changingLayout;
     private bool _releasing;
@@ -72,7 +72,7 @@ internal sealed class DockWindow : Window
         _focus = focus;
         _fullScreen = fullScreen;
         WindowTransitions.Disable(this);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Title = "Focus Desk 软件栏";
         Width = 88;
         Height = Math.Max(1, SystemParameters.PrimaryScreenHeight - 52);
@@ -89,7 +89,7 @@ internal sealed class DockWindow : Window
 #endif
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = 0;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Top = 52;
 #else
         Top = 0;
@@ -98,7 +98,7 @@ internal sealed class DockWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         ShowActivated = false;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Background = main.MainLayout.Background;
         UseLayoutRounding = true;
 #else
@@ -185,7 +185,7 @@ internal sealed class DockWindow : Window
             windows.ActiveExternalWindowUnavailable += OnActiveExternalWindowUnavailable;
             _windows = windows;
             _appBar = appBar;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             windows.RefitFailed += main.ReportViewportFailure;
             windows.WorkspaceObscured += main.ReturnToFocusDesk;
             main.AttachDesktopSoftware(_windows);
@@ -197,7 +197,7 @@ internal sealed class DockWindow : Window
             throw;
         }
 
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
         SelectEntry(null);
         _clock.Tick += (_, _) =>
         {
@@ -210,7 +210,7 @@ internal sealed class DockWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             _windows.RefitFailed -= _main.ReportViewportFailure;
             _windows.WorkspaceObscured -= _main.ReturnToFocusDesk;
             _main.DetachDesktopSoftware(_windows);
@@ -229,7 +229,7 @@ internal sealed class DockWindow : Window
             _appBar.Dispose();
             _windows.Dispose();
         };
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
         footer.Children.Add(_main.DetachSystemControls());
 #endif
     }
@@ -238,7 +238,7 @@ internal sealed class DockWindow : Window
     {
         try
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             _changingLayout = true;
             Content = _main.DetachDesktopSidebar(this);
             _topBar = new TopBarWindow(_main, _fullScreen, () => _appBar.Layout?.ApprovedBounds.Right ?? 0);
@@ -288,13 +288,13 @@ internal sealed class DockWindow : Window
 
     public bool ReleaseAppBar()
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _windows.CancelRequests();
         _releasing = true;
 #endif
         _main.CloseSystemControls();
         WindowTransitions.SetVisible(this, false);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_topBar != null) _topBar.AppBar.LayoutChanged -= OnAppBarLayoutChanged;
         var railReleased = _appBar.Release();
         var headerReleased = _topBar?.Release() ?? true;
@@ -305,7 +305,7 @@ internal sealed class DockWindow : Window
 #endif
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private async void ApplyLayout(DesktopRect viewport)
     {
         _main.ApplyAppBarWorkArea(viewport);
@@ -385,7 +385,7 @@ internal sealed class DockWindow : Window
 
     private void OnAppBarLayoutChanged(AppBarLayout? layout)
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_changingLayout || _releasing || layout == null) return;
         // Wait for both HWNDs to process WM_DPICHANGED before refitting the selected app.
         _changingLayout = true;
@@ -412,14 +412,14 @@ internal sealed class DockWindow : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_isClosed || !_windows.IsCurrentUnavailable(revision, intent)) return;
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
             SelectEntry(null);
 #endif
             _main.ReturnToFocusDesk();
         }));
     }
 
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
     private static WpfButton CreateButton(string text, bool emphasized) => new()
     {
         Content = new TextBlock

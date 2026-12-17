@@ -251,8 +251,17 @@ class Probe
         await Check("pomo 15", "$('remaining').textContent==='15:00'", () => pomo.WorkMinutes == 15);
         await Js("$('start').click()");
         await Check("pomo start", "$('phase').textContent==='专注中'", () => pomo.IsRunning);
+        var freeRefresh = (System.Windows.Threading.DispatcherTimer)Read("_timer")!;
+        await Js("$('playFree').click()");
+        await Check("both clocks advance on one tick", "$('elapsed').textContent!=='00:00:00' && $('remaining').textContent!=='15:00'",
+            () => session.FreeRunning && pomo.IsRunning && !freeRefresh.IsEnabled);
         await Js("$('start').click()");
         await Check("pomo pause", "$('phase').textContent==='已暂停'", () => !pomo.IsRunning);
+        var elapsed = await Js("$('elapsed').textContent");
+        await Check("free clock continues after pomo pause", $"$('elapsed').textContent!=={elapsed}",
+            () => session.FreeRunning && freeRefresh.IsEnabled);
+        await Js("$('clearFree').click()");
+        await Check("free refresh stops on reset", "$('elapsed').textContent==='00:00:00'", () => !freeRefresh.IsEnabled);
         await Js("$('reset').click()");
         await Check("pomo reset", "$('phase').textContent==='准备专注'", () => pomo.CurrentPhase == PomodoroService.Phase.Idle);
 

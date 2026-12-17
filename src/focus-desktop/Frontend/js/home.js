@@ -55,12 +55,16 @@
   const pad = (n) => String(n).padStart(2, '0');
   const fmt = (n) => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
   const time = (date) => pad(date.getHours()) + ':' + pad(date.getMinutes());
+  function setText(id, text) {
+    const element = $(id);
+    if (element.textContent !== text) element.textContent = text;
+  }
 
   function renderTimers(s) {
     const now = new Date();
-    $('clock').textContent = time(now);
-    $('date').textContent = now.getMonth() + 1 + '月' + now.getDate() + '日　星期' + '日一二三四五六'[now.getDay()];
-    $('elapsed').textContent = pad(Math.floor(s.freeSeconds / 3600)) + ':' + fmt(s.freeSeconds % 3600);
+    setText('clock', time(now));
+    setText('date', now.getMonth() + 1 + '月' + now.getDate() + '日　星期' + '日一二三四五六'[now.getDay()]);
+    setText('elapsed', pad(Math.floor(s.freeSeconds / 3600)) + ':' + fmt(s.freeSeconds % 3600));
     const freeLabel = s.freeRunning ? '暂停' : s.freeStarted ? '继续' : '开始';
     const play = $('playFree');
     if (play.dataset.state === undefined || play.title !== freeLabel + '自由计时') {
@@ -70,9 +74,9 @@
     }
 
     const paused = s.phase && !s.running;
-    $('phase').textContent = paused ? '已暂停' : s.hard && s.phase < 2 ? '硬性专注' :
-      ['准备专注', '专注中', '小憩', '长憩'][s.phase];
-    $('remaining').textContent = fmt(s.remaining);
+    setText('phase', paused ? '已暂停' : s.hard && s.phase < 2 ? '硬性专注' :
+      ['准备专注', '专注中', '小憩', '长憩'][s.phase]);
+    setText('remaining', fmt(s.remaining));
     document.querySelector('.arc').setAttribute('stroke-dasharray', 100 * s.remaining / s.duration + ' 100');
     const cycles = $('cycles');
     const current = ((s.phase > 1 ? s.round - 1 : s.round) % s.cycles) + 1;
@@ -96,10 +100,10 @@
     const end = time(new Date(+now + s.remaining * 1000));
     const next = s.phase > 1 ? '随后专注 ' + s.work :
       '随后休息 ' + ((s.round + 1) % s.cycles ? s.shortBreak : s.longBreak);
-    $('warning').textContent = s.hard && s.phase < 2 ?
+    setText('warning', s.preparing ? '进入专注桌面后可使用番茄钟' : s.hard && s.phase < 2 ?
       (s.configureOnly ? (s.locked ? '硬性专注至 ' + end + '，结束后可验证退出' :
         '开始后 ' + s.work + ' 分钟内无法暂停、重置或退出') : '专注段内无法暂停、重置或更改时长') :
-      (paused ? '计时已暂停' : '预计 ' + end + ' 结束') + ' · ' + next + ' 分钟';
+      (paused ? '计时已暂停' : '预计 ' + end + ' 结束') + ' · ' + next + ' 分钟');
   }
 
   $('modes').innerHTML = [15, 25, 30, 45, 60]
@@ -220,20 +224,19 @@
     if (s.type !== 'snapshot' || s.version <= state?.version) return;
     const first = !state;
     state = s;
-    $('quote').textContent = s.quote;
+    setText('quote', s.quote);
     renderTimers(s);
     if (s.preparing) {
       $('start').disabled = $('hard').disabled = true;
       $('start').textContent = '等待进入专注桌面';
       for (const b of $('modes').children) b.disabled = true;
-      $('warning').textContent = '进入专注桌面后可使用番茄钟';
     }
-    if (s.configureOnly) {
+    if (first && s.configureOnly) {
       software.disabled = true;
-      software.title = '退出后请用「修改配置」调整软件和网站';
+      software.title = '退出后请用「Focus Desk 3.0 设置」调整软件和网站';
       software.style.opacity = '0.55';
       software.style.cursor = 'not-allowed';
-      if (first) $('saveStatus').textContent = software.title;
+      $('saveStatus').textContent = software.title;
     }
     if (!composing && s.ack >= goalId) {
       lastGoal = s.goal;

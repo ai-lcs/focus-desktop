@@ -73,7 +73,7 @@ public partial class MainWindow
         ((StackPanel)power.Parent).Children.Remove(power);
         _bars = new PreviewBars((action, id) =>
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (DesktopNavigationDetached && action is "back" or "tab" or "fileList" or "close" or "add" or "settings" or "exit")
             {
                 ReturnToFocusDesk();
@@ -108,7 +108,7 @@ public partial class MainWindow
 
     private void RefreshNavigation(string mini) =>
         _bars.UpdateClock(DateTime.Now.ToString("HH:mm"), _activeTab == "home"
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             && _activeSoftware == ""
 #endif
             ? "" : mini);

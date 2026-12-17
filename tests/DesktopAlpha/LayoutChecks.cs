@@ -25,6 +25,12 @@ internal static class LayoutChecks
                 Id = "fixture", DisplayName = "Fixture", ExecutablePath = Environment.ProcessPath };
             using var service = new ExternalAppWindowService([entry], null);
             EnableWindow(parent, false);
+            var root = new WindowInteropHelper(main).Handle;
+            check(ExternalAppWindowService.IsEnabledOwnedDialog(root, child)
+                && ExternalAppWindowService.IsEnabledOwnedDialog(parent, child)
+                && !ExternalAppWindowService.IsEnabledOwnedDialog(root, parent)
+                && !ExternalAppWindowService.IsEnabledOwnedDialog(child, root),
+                "activation accepts the enabled nested dialog only within the requested owner chain");
             var find = typeof(ExternalAppWindowService).GetMethod("FindWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var selected = (IntPtr)find.Invoke(service, [entry, parent, true])!;
             check(selected == child, "nested confirmation preferred over disabled parent");

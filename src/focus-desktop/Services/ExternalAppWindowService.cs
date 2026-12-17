@@ -149,7 +149,7 @@ public sealed class ExternalAppWindowService : IDisposable
     private readonly ExternalWindowLayout _layout = new();
     internal DesktopRect? Viewport { get; set; }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private const int MoveSizeStart = 0x000A, MoveSizeEnd = 0x000B, LocationChange = 0x800B;
     private IntPtr _moveHook, _locationHook;
     private volatile IntPtr _selectedWindow;
@@ -243,7 +243,7 @@ public sealed class ExternalAppWindowService : IDisposable
             _minimizeHook = IntPtr.Zero;
             throw new InvalidOperationException($"无法监听应用窗口关闭，Win32 错误码 {Marshal.GetLastWin32Error()}。");
         }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _moveHook = SetWinEventHook(MoveSizeStart, MoveSizeEnd, IntPtr.Zero, _winEventProc, 0, 0, WineventOutOfContext);
         _locationHook = SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, _winEventProc, 0, 0, WineventOutOfContext);
         if (_moveHook == IntPtr.Zero || _locationHook == IntPtr.Zero)
@@ -300,7 +300,7 @@ public sealed class ExternalAppWindowService : IDisposable
 
     public long BeginIntent(string entryId)
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _externalRequested = true;
         SelectWindow(IntPtr.Zero);
 #endif
@@ -318,7 +318,7 @@ public sealed class ExternalAppWindowService : IDisposable
         }
 
         var foreground = GetForegroundWindow();
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (foreground != IntPtr.Zero)
         {
             GetWindowThreadProcessId(foreground, out var pid);
@@ -355,7 +355,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 while (!launchTask.IsCompleted)
                 {
                     if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
                     // Keep fitting late windows while this entry is still selected.
                     if (observation.Elapsed >= TimeSpan.FromMinutes(2))
 #else
@@ -405,10 +405,16 @@ public sealed class ExternalAppWindowService : IDisposable
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
             if (!IsWindow(hwnd)) return new ActivationAttempt(false, false, "应用窗口已关闭。可以再次点击重试。");
 #if INTEGRATION
+            // A modal may have appeared since the last background window lookup.
             if (!IsWindowEnabled(hwnd))
-                return new ActivationAttempt(false, false, "应用正在等待对话框操作，请先处理弹窗后重试。");
+            {
+                var dialog = GetForegroundWindow();
+                if (!IsEnabledOwnedDialog(hwnd, dialog))
+                    return new ActivationAttempt(false, false, "应用正在等待对话框操作，请先处理弹窗后重试。");
+                hwnd = dialog;
+            }
 #endif
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             // FitAsync captures the original minimized placement before requesting restore.
             if ((Viewport == null || GetWindow(hwnd, GwOwner) != IntPtr.Zero) && IsIconic(hwnd))
                 ShowWindowAsync(hwnd, SwRestore);
@@ -430,8 +436,18 @@ public sealed class ExternalAppWindowService : IDisposable
 #if INTEGRATION
             // Request once. Cross-thread activation can complete after the call returns.
             SetForegroundWindow(hwnd);
-            for (var i = 0; i < 12 && (GetForegroundWindow() != hwnd || IsIconic(hwnd)); i++)
+            for (var i = 0; i <= 12; i++)
             {
+                var foreground = GetForegroundWindow();
+                if (foreground == hwnd && !IsIconic(hwnd) && IsWindowEnabled(hwnd)) break;
+                // Office can open a modal dialog while processing the activation request.
+                if (IsEnabledOwnedDialog(hwnd, foreground))
+                {
+                    hwnd = foreground;
+                    break;
+                }
+                if (i == 12)
+                    return new ActivationAttempt(false, false, "未能确认目标窗口已在 Windows 前台，请再次点击应用入口。");
                 await Task.Delay(25);
                 if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
             }
@@ -442,7 +458,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 return new ActivationAttempt(false, false, "Windows 暂未允许切换到该窗口。请再点击一次应用入口。");
             RecordForegroundWindow(entry, hwnd);
 #endif
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             SelectWindow(hwnd);
             _ = ScheduleRefitAsync();
 #endif
@@ -461,13 +477,13 @@ public sealed class ExternalAppWindowService : IDisposable
     public void CancelRequests()
     {
         _intents.Cancel();
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _externalRequested = false;
         SelectWindow(IntPtr.Zero);
 #endif
     }
 
-#if INTEGRATION && !DESKTOP_ALPHA
+#if INTEGRATION && !FULL_DESKTOP
     // 切换软件名单时保留已发出的启动请求，避免慢启动期间重新排序导致重复启动。
     internal void UpdatePreviewEntries(IReadOnlyList<ExternalAppEntry> entries)
     {
@@ -495,7 +511,7 @@ public sealed class ExternalAppWindowService : IDisposable
         if (_foregroundHook != IntPtr.Zero) UnhookWinEvent(_foregroundHook);
         if (_minimizeHook != IntPtr.Zero) UnhookWinEvent(_minimizeHook);
         if (_destroyHook != IntPtr.Zero) UnhookWinEvent(_destroyHook);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_moveHook != IntPtr.Zero) UnhookWinEvent(_moveHook);
         if (_locationHook != IntPtr.Zero) UnhookWinEvent(_locationHook);
 #endif
@@ -537,7 +553,7 @@ public sealed class ExternalAppWindowService : IDisposable
 #if INTEGRATION
         // 再次切换时只复核上次使用的窗口，句柄复用、弹窗禁用或身份变化仍走完整枚举。
         var recent = preferred;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         // A newer document or dialog may have become active during the launch probe.
         lock (_windowStateGate)
         {
@@ -580,7 +596,7 @@ public sealed class ExternalAppWindowService : IDisposable
 
         var selected = candidates
             .OrderByDescending(item => item.Modal)
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             .ThenByDescending(item => IsWindowEnabled(item.Handle))
 #endif
             .ThenByDescending(item => item.Recent)
@@ -639,7 +655,7 @@ public sealed class ExternalAppWindowService : IDisposable
 
     private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint eventThread, uint eventTime)
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (eventType is MoveSizeStart or MoveSizeEnd or LocationChange)
         {
             if (_disposed || hwnd == IntPtr.Zero || hwnd != _selectedWindow || objectId != ObjectIdWindow
@@ -698,7 +714,7 @@ public sealed class ExternalAppWindowService : IDisposable
                         _recentWindows.Remove(key);
                     PublishKnownWindowsLocked();
                 }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
                 if (_selectedWindow == IntPtr.Zero) return;
 #endif
                 if (!_activeOwnerChain.Contains(hwnd)) return;
@@ -711,7 +727,7 @@ public sealed class ExternalAppWindowService : IDisposable
 
         if (eventType != EventSystemForeground) return;
         if (foregroundVersion != Volatile.Read(ref _foregroundEventVersion) || GetForegroundWindow() != hwnd) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         // A slow launch may put itself in front after the user has returned to a page.
         // Confirm the same ordinary window once. Leave system UI and owned dialogs alone.
         if (!_externalRequested && _keyboard?.IsInstalled == true && IsOrdinaryApplication(hwnd))
@@ -744,7 +760,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 _activeWindowRevision++;
                 PublishKnownWindowsLocked();
             }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
             {
                 if (_disposed || _selectedWindow == IntPtr.Zero || GetForegroundWindow() != hwnd
@@ -767,13 +783,13 @@ public sealed class ExternalAppWindowService : IDisposable
             previousEntry = _activeEntryId;
             previousRevision = _activeWindowRevision;
         }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_selectedWindow == IntPtr.Zero || !IsOrdinaryApplication(hwnd)) return;
 #endif
         if (previousEntry != null) ScheduleActiveWindowCheck(previousEntry, previousRevision, currentIntent, IntPtr.Zero);
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     private static bool IsOrdinaryApplication(IntPtr hwnd)
     {
         GetWindowThreadProcessId(hwnd, out var pid);
@@ -821,7 +837,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 if (_activeWindowRevision != revision || !string.Equals(_activeEntryId, entryId, StringComparison.OrdinalIgnoreCase))
                     return;
                 entry = _entries.FirstOrDefault(item => string.Equals(item.Id, entryId, StringComparison.OrdinalIgnoreCase));
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
                 if (unavailableWindow == IntPtr.Zero && _activeOwnerChain.Any(hwnd => IsWindow(hwnd) && !IsIconic(hwnd)))
                 {
                     _activeEntryId = null;
@@ -834,7 +850,7 @@ public sealed class ExternalAppWindowService : IDisposable
             if (entry == null) return;
 
             var foreground = GetForegroundWindow();
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (_selectedWindow == IntPtr.Zero || (unavailableWindow == IntPtr.Zero && !IsOrdinaryApplication(foreground))) return;
 #endif
             var processCache = new Dictionary<uint, ExternalWindowIdentity>();
@@ -965,6 +981,21 @@ public sealed class ExternalAppWindowService : IDisposable
             return false;
         }
     }
+
+#if INTEGRATION
+    internal static bool IsEnabledOwnedDialog(IntPtr target, IntPtr candidate)
+    {
+        if (candidate == IntPtr.Zero || candidate == target || !IsWindowVisible(candidate)
+            || !IsWindowEnabled(candidate) || IsIconic(candidate) || !IsEligibleWindow(candidate)) return false;
+        var owner = GetWindow(candidate, GwOwner);
+        for (var depth = 0; owner != IntPtr.Zero && depth < 12; depth++)
+        {
+            if (owner == target) return true;
+            owner = GetWindow(owner, GwOwner);
+        }
+        return false;
+    }
+#endif
 
     private static bool HasDisabledOwner(IntPtr hwnd)
     {

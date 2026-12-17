@@ -99,7 +99,7 @@ internal sealed class AppBarWindowService : IDisposable
         }
 
         if (!TryCaptureMonitorSnapshot(_window, out var currentMonitor)
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             // The persistent top bar outlives all left-bar registrations.
             || (_topEdge && !RecoveryService.TryRecordAppBarCandidate(_hwnd, currentMonitor)))
 #else
@@ -266,14 +266,14 @@ internal sealed class AppBarWindowService : IDisposable
         var monitor = MonitorFromWindow(_hwnd, MonitorDefaultToNearest);
         var monitorInfo = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
         if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo)) return false;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         // During a DPI decrease the Shell may still report the previous, wider rail.
         if (_topEdge && _leftBoundary?.Invoke() is int right && right > 0) monitorInfo.Work.Left = right;
 #else
         if (_topEdge && _leftBoundary != null) monitorInfo.Work.Left = Math.Max(monitorInfo.Work.Left, _leftBoundary());
 #endif
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         var layout = DesktopLayout(
 #else
         var layout = CalculateLayout(
@@ -352,7 +352,7 @@ internal sealed class AppBarWindowService : IDisposable
         return SystemParametersInfo(0x002F, 0, ref area, 0);
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal static AppBarLayout DesktopLayout(DesktopRect approved, DesktopRect monitor,
         DesktopRect workArea, bool fullScreen, bool topEdge)
     {
@@ -409,7 +409,7 @@ internal sealed class AppBarWindowService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_registered && !_positioning && Layout is { } approved)
             GuardDesktopWindow(_window, message, wParam, lParam, approved.ApprovedBounds, ref handled);
 #else
@@ -459,12 +459,12 @@ internal sealed class AppBarWindowService : IDisposable
         }
         else if (_registered && (message == WmSettingChange || message == WmDisplayChange || message == WmDpiChanged))
         {
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
             if (message == WmDpiChanged) RecalculateDesiredWidth();
 #endif
             _window.Dispatcher.BeginInvoke(new Action(() =>
             {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
                 if (!_registered) return;
                 RecalculateDesiredWidth();
 #endif

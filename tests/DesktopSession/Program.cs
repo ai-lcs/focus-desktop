@@ -5,13 +5,14 @@ if (args.Length == 2 && args[0] == "--mutex-probe")
     return ProbeMutex(args[1]);
 
 var failures = new List<string>();
+Run("taskbar must intersect a screen edge", TestTaskbarBounds);
 Run("taskbar retry failure preserves dirty recovery marker", TestTaskbarFailure);
 Run("watchdog rechecks generation before committing clean", TestGenerationChangesBeforeClean);
 Run("watchdog rechecks generation before showing taskbar", TestGenerationChangesBeforeShow);
 Run("watchdog restores and commits current session", TestValidRecovery);
 Run("session mutex ownership is cross-process and thread affine", TestMutexOwnership);
 Run("abandoned mutex ownership is reported after acquisition", TestAbandonedMutex);
-Console.WriteLine($"{(failures.Count == 0 ? "PASS" : "FAIL")}: {6 - failures.Count}/6");
+Console.WriteLine($"{(failures.Count == 0 ? "PASS" : "FAIL")}: {7 - failures.Count}/7");
 foreach (var failure in failures) Console.Error.WriteLine(failure);
 return failures.Count == 0 ? 0 : 1;
 
@@ -19,6 +20,20 @@ void Run(string name, Action test)
 {
     try { test(); }
     catch (Exception ex) { failures.Add($"{name}: {ex.Message}"); }
+}
+
+void TestTaskbarBounds()
+{
+    static bool Visible(int left, int top, int right, int bottom) =>
+        TaskbarRestorePolicy.IsOnScreen(left, top, right, bottom, 1920, 1080);
+
+    Equal(true, Visible(0, 1040, 1920, 1080));
+    Equal(true, Visible(0, 0, 40, 1080));
+    Equal(true, Visible(0, 1078, 1920, 1118));
+    Equal(false, Visible(0, 1080, 1920, 1120));
+    Equal(false, Visible(1920, 0, 3840, 40));
+    Equal(false, Visible(0, 400, 1920, 402));
+    Equal(false, TaskbarRestorePolicy.IsOnScreen(0, 0, 1920, 40, 0, 0));
 }
 
 void TestTaskbarFailure()

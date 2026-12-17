@@ -16,7 +16,7 @@ internal sealed class TopBarWindow : Window
     {
         Title = "Focus Desk 顶部栏";
         WindowTransitions.Disable(this);
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Height = 52;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = Top = 0;
@@ -32,20 +32,20 @@ internal sealed class TopBarWindow : Window
         ShowActivated = false;
         Topmost = true;
         UseLayoutRounding = true;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Content = main.DetachDesktopHeader();
 #else
         Content = main.DetachHeader();
 #endif
         _appBar = new AppBarWindowService(this, fullScreen, topEdge: true, leftBoundary: leftBoundary);
-#if !DESKTOP_ALPHA
+#if !FULL_DESKTOP
         _appBar.LayoutChanged += layout => { if (layout is { } current) main.ApplyAppBarWorkArea(current.WorkArea); };
 #endif
         Closed += (_, _) =>
         {
             _appBar.Dispose();
             Content = null;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             main.RestoreDesktopHeader();
 #else
             main.RestoreHeader();
@@ -54,7 +54,7 @@ internal sealed class TopBarWindow : Window
         };
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal AppBarWindowService AppBar => _appBar;
 #endif
 
@@ -69,7 +69,7 @@ internal sealed class TopBarWindow : Window
             if (registered) WindowTransitions.SetVisible(this, true);
             return registered;
         }
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Left = Top = 0;
 #else
         Left = 96;

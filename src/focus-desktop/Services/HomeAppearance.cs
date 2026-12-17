@@ -64,7 +64,7 @@ internal sealed class HomeAppearance
             appearance.GetProperty("scene").GetString() ?? "", _settings.Photo);
         if (!next.IsValid() || (next.Scene == "choose" && next.Photo == ""))
             throw new InvalidDataException("外观设置无效。");
-        if (next.Scene != _settings.Scene) _selection++;
+        _selection++;
         Save(next);
     }
 
@@ -133,6 +133,25 @@ internal sealed class HomeAppearance
         {
             File.Delete(target);
             throw;
+        }
+    }
+
+    internal async Task ImportLegacyAsync(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || File.Exists(SettingsPath)
+            || fileName != Path.GetFileName(fileName) || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
+        try
+        {
+            var assets = new DirectoryInfo(Path.Combine(Paths.DataDir, "assets"));
+            var photo = new FileInfo(Path.Combine(assets.FullName, fileName));
+            if (!photo.Exists || assets.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                || photo.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+            await ImportFileAsync(photo.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or NotSupportedException or FormatException or ArgumentException)
+        {
+            CrashReporter.Write(ex, "legacy-wallpaper");
         }
     }
 

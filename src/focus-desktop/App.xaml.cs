@@ -71,16 +71,13 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         _options = AppOptions.Parse(e.Args);
-#if DESKTOP_ALPHA
-        // Unknown switches must never fall through to an automatic desktop session.
-        if (e.Args.Length != 0 && !(e.Args.Length == 1 && (_options.Restore || _options.Configure))
-            && e.Args[0] != "--watchdog")
+        // An unrecognized switch must never fall through to automatic desktop takeover.
+        if (!AppOptions.IsProductLaunch(e.Args))
         {
-            WpfMessageBox.Show("请使用 --configure 修改配置，或用 --restore 恢复桌面。", "Focus Desk Alpha");
+            WpfMessageBox.Show("请使用「Focus Desk 3.0 设置」修改配置，或用「恢复桌面」处理上次会话。", "Focus Desk");
             Shutdown(2);
             return;
         }
-#endif
 
         // This check runs as the original interactive user, rather than the elevated installer account.
         if (e.Args.Contains("--first-run-if-needed", StringComparer.OrdinalIgnoreCase)
@@ -128,24 +125,6 @@ public partial class App : System.Windows.Application
             var code = Tests.UrlSelfTest.Run();
             Shutdown();
             Environment.Exit(code);
-            return;
-        }
-
-        // --voltest：音量 COM 通道自测（无 UI，控制台输出即退）
-        if (e.Args.Contains("--voltest"))
-        {
-            VolumeHelper.Init();
-            Console.WriteLine($"IsReady: {VolumeHelper.IsReady}");
-            Console.WriteLine($"LastError: {VolumeHelper.LastError ?? "(none)"}");
-            var before = VolumeHelper.Get();
-            VolumeHelper.Set(before >= 50 ? 30 : 70);
-            System.Threading.Thread.Sleep(300);
-            var after = VolumeHelper.Get();
-            Console.WriteLine($"Get before={before} -> Set -> Get after={after}");
-            Console.WriteLine(after == (before >= 50 ? 30 : 70) ? "VOLTEST PASS" : "VOLTEST FAIL");
-            Console.WriteLine($"Mute: {VolumeHelper.IsMuted()}");
-            Shutdown();
-            Environment.Exit(after == (before >= 50 ? 30 : 70) ? 0 : 1);
             return;
         }
 
@@ -202,14 +181,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
-#if DESKTOP_ALPHA
         if (_options.Configure && RecoveryService.WasActiveLastTime())
         {
-            WpfMessageBox.Show("上次专注尚未恢复。请先运行「恢复桌面」，然后再打开配置。", "Focus Desk Alpha");
+            WpfMessageBox.Show("上次专注尚未恢复。请先运行「恢复桌面」，然后再打开设置。", "Focus Desk");
             Shutdown(1);
             return;
         }
-#endif
         _focus = new FocusModeService();
 
         // 自愈：上次非正常退出（脏标志残留）→ 先恢复系统状态再继续启动
@@ -231,29 +208,34 @@ public partial class App : System.Windows.Application
 
         // 配置：新安装写入 configured:false，避免默认白名单被误判为 legacy。
         var settings = AppSettings.LoadOrDefault(out var configStatus);
-        if (configStatus == AppSettings.ConfigLoadStatus.LegacyIdentityConflict)
-        {
-            WpfMessageBox.Show(
-                $"旧版应用名单含有同一应用的多个启动定义，新版无法将它们区分为独立窗口入口。配置和网页登录数据均未修改，本次不会进入专注。\n\n{Paths.ConfigFile}\n\n请先备份该配置文件，在程序退出后仅调整 externalApps：每个 exe 或 AUMID 保留一个需要的入口，保留该入口的完整 ID、参数与工作目录。其他配置和 WebViewProfile 无需删除。重新启动前请核对备份。",
-                "Focus Desk 旧版名单需要确认", WpfMessageBoxButton.OK, WpfMessageBoxImage.Warning);
-            Shutdown();
-            return;
-        }
-        if (configStatus == AppSettings.ConfigLoadStatus.Corrupt)
-        {
-            WpfMessageBox.Show(
-                $"配置文件无法读取或外部应用名单校验失败。Focus Desk 未修改该文件，也不会进入锁定或默认配置向导。\n\n{Paths.ConfigFile}\n\n请先恢复备份或手动修复配置，再重新启动。",
-                "Focus Desk 配置损坏", WpfMessageBoxButton.OK, WpfMessageBoxImage.Error);
-            Shutdown();
-            return;
-        }
-#if DESKTOP_ALPHA
         try
         {
             Paths.EnsureDirectories();
+            if (configStatus is AppSettings.ConfigLoadStatus.Corrupt or AppSettings.ConfigLoadStatus.LegacyIdentityConflict)
+            {
+                var reason = configStatus == AppSettings.ConfigLoadStatus.LegacyIdentityConflict
+                    ? "旧版软件名单中有重复的启动入口。请先备份配置，每个应用仅保留一个入口。"
+                    : "无法读取配置文件或软件名单。请先尝试恢复备份。";
+                if (!_options.Configure)
+                {
+                    WpfMessageBox.Show($"{reason}\n\n{Paths.ConfigFile}\n\n也可以从开始菜单打开「Focus Desk 3.0 设置」备份并重新配置。",
+                        "Focus Desk 配置异常", WpfMessageBoxButton.OK, WpfMessageBoxImage.Warning);
+                    Shutdown(1);
+                    return;
+                }
+                if (WpfMessageBox.Show($"{reason}\n\n是否在原目录备份 config.json 并重新设置？只有完成设置才会替换原配置，网页登录数据会保留。",
+                    "Focus Desk 修复配置", WpfMessageBoxButton.YesNo, WpfMessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    Shutdown();
+                    return;
+                }
+                File.Copy(Paths.ConfigFile, $"{Paths.ConfigFile}.backup-{DateTime.Now:yyyyMMdd-HHmmssfff}");
+                settings = new AppSettings { Configured = false };
+            }
             if (configStatus == AppSettings.ConfigLoadStatus.Missing) settings.Configured = false;
-            var needsSetup = !settings.IsConfigured() && !settings.IsLegacyConfig();
-            if (_options.Configure || needsSetup || settings.ExternalAppsConfirmed != true)
+            var needsSetup = (!settings.IsConfigured() && !settings.IsLegacyConfig())
+                || settings.ExternalAppsConfirmed != true || !settings.CanStartDesktop();
+            if (_options.Configure || needsSetup)
             {
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 var wizard = new SetupWizard(settings, null);
@@ -267,9 +249,8 @@ public partial class App : System.Windows.Application
                 }
                 settings = saved;
             }
-            if (string.IsNullOrWhiteSpace(settings.ExitPhrase) || !Path.IsPathFullyQualified(settings.StudyFolder)
-                || SiteCatalog.ResolveSites(settings).Count == 0)
-                throw new InvalidDataException("请先用「修改配置」检查退出短语、学习文件夹和网站。");
+            if (!settings.CanStartDesktop())
+                throw new InvalidDataException("请在设置中检查退出短语、学习文件夹和网站。");
             var web = new WebTabService();
             web.BeginEnvironmentCreation();
             var main = new MainWindow(_options, _focus, web, settings);
@@ -281,144 +262,13 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            CrashReporter.Write(ex, "alpha-startup");
+            CrashReporter.Write(ex, "desktop-startup");
             if (_focus.HasRecoveryResponsibility) _focus.Recover();
-            WpfMessageBox.Show(ex.Message, "Focus Desk Alpha 启动失败");
+            WpfMessageBox.Show(ex.Message, "Focus Desk 启动失败");
             Shutdown(1);
         }
-#else
-        else if (configStatus == AppSettings.ConfigLoadStatus.Missing)
-        {
-            settings.Configured = false;
-            settings.Save();
-        }
-
-        var main = new MainWindow(_options, _focus);
-        MainWindow = main;
-        main.ConfigureDock(settings, !_options.Dev || _options.DockAppBar);
-
-        if (_options.Smoke)
-        {
-            SmokeLog("startup: smoke mode (no focus lock)");
-            // 自动退出 timer 在 MainWindow.InitAsync 里（15 秒，含 Web 层初始化验证）
-        }
-
-        // 锁定策略：--smoke 永不锁；--preview 预览模式（不锁+普通窗口+直接退出）；
-        // 首次配置（Configured != true 且非 legacy 老配置）→ 显示配置向导层（不锁）；
-        // configured=true 但 setup_done 缺失 → 保持登录引导态，不提前锁定；
-        // legacy 配置视为已配置并直接锁定。
-        if (!_options.Dev && !_options.Smoke && !_options.Preview)
-        {
-            var legacy = settings.IsLegacyConfig();
-            if (!settings.IsConfigured() && !legacy)
-            {
-                ShowSetupWizard(settings);
-                App.SmokeLog("first-run setup wizard mode (main hidden, no lock)");
-                return;
-            }
-
-            if (settings.ExternalAppsConfirmed == null && settings.ExternalApps == null)
-            {
-                ShowExternalAppsSupplement(settings, main, legacy);
-                return;
-            }
-
-            var stagedDock = (legacy || FirstRunSetup.IsSetupComplete()) && settings.ExternalApps is { Count: > 0 };
-            if (stagedDock)
-            {
-                WindowTransitions.SetVisible(main, false);
-                main.PrepareForAppBarDock();
-            }
-            main.Show();
-            if (!legacy && !FirstRunSetup.IsSetupComplete())
-            {
-                main.ShowLoginHint();
-                App.SmokeLog("configured setup pending; login guidance mode (no lock)");
-            }
-            else
-            {
-                try { await main.EnterWhenReadyAsync(_focus.EnterAsync); WindowTransitions.SetVisible(main, true); } // Final bounds before first visible frame.
-                catch (Exception ex)
-                {
-                    main.ReturnToFocusDesk();
-                    main.ReportFocusRecoveryError($"无法进入专注模式：{ex.Message}");
-                }
-            }
-        }
-        else
-        {
-            main.Show();
-            if (_options.Dev && !_options.Smoke && !_options.Preview
-                && settings.ExternalAppsConfirmed == true && settings.ExternalApps is { Count: > 0 })
-            {
-                if (!_focus.ShowDevelopmentDock(_options.DockAppBar))
-                    main.ReportFocusRecoveryError("Dock 原型无法注册或显示。");
-            }
-        }
+    }
 #endif
-    }
-
-#endif
-
-    /// <summary>Public v1 首次配置向导：独立普通窗口（MainWindow 保持隐藏；不保存、不进锁定）。</summary>
-    private void ShowSetupWizard(AppSettings draft)
-    {
-        var wizard = new SetupWizard(draft, (MainWindow)MainWindow);
-        wizard.Completed += OnSetupWizardCompleted;
-        wizard.Show();
-    }
-
-    private void ShowExternalAppsSupplement(AppSettings original, MainWindow main, bool legacy)
-    {
-        var supplement = new AppSupplementWindow(original);
-        supplement.Completed += async updated =>
-        {
-            try
-            {
-                main.RefreshDockSettings(updated); // 只刷新 Dock 名单，不重建网页或 WebView
-                main.Show();
-                if (!legacy && !FirstRunSetup.IsSetupComplete())
-                {
-                    main.ShowLoginHint();
-                    return;
-                }
-
-                try { await main.EnterWhenReadyAsync(_focus.EnterAsync); }
-                catch (Exception ex)
-                {
-                    main.ReturnToFocusDesk();
-                    main.ReportFocusRecoveryError($"无法进入专注模式：{ex.Message}");
-                }
-            }
-            catch (Exception ex)
-            {
-                CrashReporter.Write(ex, "external-app-supplement-complete");
-                main.Show();
-                main.ReportFocusRecoveryError($"应用名单已保存，但无法继续启动：{ex.Message}");
-            }
-        };
-        supplement.Show();
-    }
-
-    /// <summary>向导完成（config 已原子写入）→ 进入下一步：登录引导横幅。</summary>
-    private void OnSetupWizardCompleted(AppSettings finalConfig)
-    {
-        if (MainWindow is MainWindow main)
-        {
-            try
-            {
-                main.NotifyConfigCommitted(); // F1：首配轮预热延迟到此刻——最终配置已落盘，新 WebView 捕获新策略
-                main.RefreshDockSettings(finalConfig);
-                main.Show();
-                main.ShowLoginHint(); // MainWindow 公开方法（直调，反射方案已否决——编译期可见性优于运行时绑定）
-            }
-            catch (Exception ex)
-            {
-                CrashReporter.Write(ex, "wizard-complete-hint");
-            }
-        }
-        App.SmokeLog("setup wizard completed; login hint shown");
-    }
 
     protected override void OnExit(ExitEventArgs e)
     {
@@ -871,6 +721,16 @@ public sealed record AppOptions(bool Dev, bool Restore, bool Smoke, bool Preview
     public bool Configure { get; init; }
     public bool DockAppBar { get; init; }
     public bool DockSelfTest { get; init; }
+
+    internal static bool IsProductLaunch(string[] args) => args switch
+    {
+        [] or ["--first-run-if-needed"] or ["--urltest"] or ["--dockselftest"]
+            or ["--prepare-uninstall"] or ["--prepare-uninstall", "--remove-user-data"]
+            or ["--watchdog", _, _, _] => true,
+        [var arg] => arg.Equals("--configure", StringComparison.OrdinalIgnoreCase)
+            || arg.Equals("--restore", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
 
     public static AppOptions Parse(string[] args)
     {

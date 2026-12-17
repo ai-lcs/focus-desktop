@@ -40,8 +40,10 @@ public partial class MainWindow
 
     private void InitializeHome(AppSettings cfg)
     {
-#if DESKTOP_ALPHA
-        Title = "Focus Desk · 3.0 桌面候选版 · 5D/E";
+#if FULL_DESKTOP
+        Title = "Focus Desk";
+        if (!string.IsNullOrWhiteSpace(cfg.BackgroundImage))
+            Loaded += async (_, _) => { await _appearance.ImportLegacyAsync(cfg.BackgroundImage); SyncHome(); };
 #else
         Title = "Focus Desk · 3.0 集成预览 · 5D/E 无锁";
 #endif
@@ -351,6 +353,8 @@ public partial class MainWindow
         if (_closed || _bars == null) return;
         var s = Session.Snapshot();
         var p = Session.Pomodoro;
+        // FocusClock already refreshes both timers on each running Pomodoro tick.
+        _timer.IsEnabled = s.FreeRunning && !p.IsRunning;
         int phase = (int)s.Phase;
         int duration = (phase == 0 ? p.WorkMinutes : p.CurrentPhaseMinutes) * 60;
         int remaining = phase == 0 ? duration : (int)Math.Ceiling(s.Remaining.TotalSeconds);
@@ -367,7 +371,7 @@ public partial class MainWindow
             hard = s.HardWanted, locked = s.HardLocked, remaining, duration, work = p.WorkMinutes,
             shortBreak = p.ShortBreakMinutes, longBreak = p.LongBreakMinutes, cycles = p.CyclesUntilLong,
             round = p.CompletedCycles, quote = FocusQuote.Text, goal = _goal, done = _goalDone,
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             configureOnly = true, preparing = !_focus.IsActive,
 #endif
             appearance = _appearance.Snapshot()
@@ -418,7 +422,7 @@ public partial class MainWindow
             if (!_homeReady || (_activeTab != "home" && type is not ("photoFailed" or "goal" or "appearance"))) return;
             _ack = id;
             var p = Session.Pomodoro;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!_focus.IsActive && type?.StartsWith("pomo.", StringComparison.Ordinal) == true) return;
 #endif
             switch (type)
@@ -426,9 +430,8 @@ public partial class MainWindow
                 case "free.start" when !Session.FreeRunning:
                 case "free.pause" when Session.FreeRunning:
                     Session.ToggleFree();
-                    _timer.IsEnabled = Session.FreeRunning;
                     break;
-                case "free.reset": Session.ResetFree(); _timer.Stop(); break;
+                case "free.reset": Session.ResetFree(); break;
                 case "pomo.start" when !p.IsRunning: p.Start(); return;
                 case "pomo.pause" when p.IsRunning && !p.HardLocked: p.Pause(); return;
                 case "pomo.reset" when !p.HardLocked: p.Reset(); return;
@@ -461,7 +464,7 @@ public partial class MainWindow
                     if (view == _homeView && _activeTab == "home" && IsEnabled) ManageSoftware();
                     break;
                 case "studyFolder":
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
                     PostHome(new { type = "closeSettings" });
                     ActivateTab("files");
 #else

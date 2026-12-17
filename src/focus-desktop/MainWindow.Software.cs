@@ -37,7 +37,7 @@ public partial class MainWindow
 
     private void ManageSoftware()
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         PostHome(new { type = "error", message = "请退出后使用 --configure 重新选择软件。" });
     }
 
@@ -86,7 +86,7 @@ public partial class MainWindow
     {
         if (_softwareWindows == null) return;
         _softwareWindows.ForegroundChanged -= OnSoftwareForegroundChanged;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _softwareWindows.CancelRequests();
 #else
         _softwareWindows.Dispose();
@@ -100,12 +100,12 @@ public partial class MainWindow
     private void RefreshSoftwareForeground()
     {
         if (_closed || _softwareWindows == null) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (!_focus.IsActive) return;
 #endif
         var current = _softwareWindows.ForegroundEntryId ?? "";
         if (current == _activeSoftware) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         // The bars can take focus between mouse-down and the actual navigation action.
         if (current == "" && Application.Current.Windows.OfType<Window>()
             .Any(window => window.IsActive && window is TopBarWindow or DockWindow)) return;
@@ -172,7 +172,7 @@ public partial class MainWindow
         var watch = Stopwatch.StartNew();
         try
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!_focus.IsActive || _softwareWindows == null)
             {
                 SetSoftwareNotice("进入专注模式后才能打开外部软件。");
@@ -198,7 +198,7 @@ public partial class MainWindow
             if (request != _switchRequest || !windows.IsCurrentIntent(intent) || result.Superseded) return;
             var status = result.Activated ? "confirmed" : result.LaunchPending ? "pending" : result.Error;
             App.SmokeLog($"switch out: {status} {watch.ElapsedMilliseconds}ms");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!_focus.IsActive) return;
             if (!result.Activated && !result.LaunchPending)
             {
@@ -207,7 +207,7 @@ public partial class MainWindow
 #endif
             RefreshSoftwareForeground();
             if (result.Activated) SetSoftwareNotice("");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             else if (result.LaunchPending) SetSoftwareNotice($"{entry.DisplayName} 尚未显示窗口，稍后可再次点击侧栏入口。");
 #else
             else if (result.LaunchPending) SetSoftwareNotice($"{entry.DisplayName} 仍在启动，请稍候或从任务栏切换。");
@@ -218,7 +218,7 @@ public partial class MainWindow
         {
             CrashReporter.Write(ex, "software-switch");
             if (request != _switchRequest) return;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (_closed || !_focus.IsActive) return;
             ReturnToFocusDesk();
             SetSoftwareNotice($"无法打开 {entry.DisplayName}，请退出后使用 --configure 检查软件入口。");

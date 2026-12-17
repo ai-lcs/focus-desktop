@@ -27,7 +27,7 @@ public static class WatchdogService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr securityAttributes);
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal static bool IsRunning => _watchdog is { HasExited: false };
 
     internal static async Task LaunchConfirmedAsync(string generation, Action unexpectedExit)
@@ -130,7 +130,7 @@ public static class WatchdogService
             if (parentPid <= 0 || expectedStartTicks <= 0 || string.IsNullOrWhiteSpace(expectedGeneration))
                 return 1;
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!RecoveryService.MatchesWatchdogParent(expectedGeneration, parentPid, expectedStartTicks)
                 || !EventWaitHandle.TryOpenExisting("FocusDesk.Ready." + expectedGeneration, out var ready))
                 return 1;

@@ -161,6 +161,10 @@ public class AppSettings
     /// <summary>legacy v1 配置（有实质旧字段但无 schemaVersion）。升级后应保持原有行为。</summary>
     public bool IsLegacyConfig() => SchemaVersion == null && Configured == null && Whitelist.Count > 0;
 
+    internal bool CanStartDesktop() =>
+        !string.IsNullOrWhiteSpace(ExitPhrase) && Path.IsPathFullyQualified(StudyFolder)
+        && Directory.Exists(StudyFolder) && SiteCatalog.ResolveSites(this).Count > 0;
+
     public static bool Exists() => File.Exists(Paths.ConfigFile);
 
     public static AppSettings LoadOrDefault() => LoadOrDefault(out _);

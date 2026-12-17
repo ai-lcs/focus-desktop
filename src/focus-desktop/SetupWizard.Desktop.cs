@@ -1,4 +1,4 @@
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;

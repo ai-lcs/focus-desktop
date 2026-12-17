@@ -59,6 +59,7 @@ public sealed class KeyboardGuardService : IDisposable
 
     // 委托必须存字段保活：SetWindowsHookEx 只存函数指针，GC 回收委托 = 回调进已释放内存 = 崩溃
     private readonly LowLevelKeyboardProc _proc;
+    private bool _blocking;
     private IntPtr _hookId = IntPtr.Zero;
     private HashSet<IntPtr> _allowedExternalWindows = new();
 
@@ -75,7 +76,11 @@ public sealed class KeyboardGuardService : IDisposable
     /// <summary>安装钩子。须在带消息循环的 UI 线程调用（WPF 主线程满足）。</summary>
     public void Install()
     {
-        if (IsInstalled) return;
+        if (IsInstalled)
+        {
+            if (!_blocking) throw new InvalidOperationException("上次键盘限制尚未确认解除。");
+            return;
+        }
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         using var module = process.MainModule!;
         _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc,
@@ -85,20 +90,22 @@ public sealed class KeyboardGuardService : IDisposable
             throw new InvalidOperationException(
                 $"SetWindowsHookEx 失败，Win32 错误码 {Marshal.GetLastWin32Error()}");
         }
+        _blocking = true;
     }
 
     public void Uninstall()
     {
         if (!IsInstalled) return;
-        UnhookWindowsHookEx(_hookId);
-        _hookId = IntPtr.Zero;
+        // 即使移除失败，回调也立即放行，保留句柄供退出时重试。
+        _blocking = false;
+        if (UnhookWindowsHookEx(_hookId)) _hookId = IntPtr.Zero;
     }
 
     public void Dispose() => Uninstall();
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode < 0)
+        if (nCode < 0 || !_blocking)
         {
             return CallNextHookEx(_hookId, nCode, wParam, lParam);
         }

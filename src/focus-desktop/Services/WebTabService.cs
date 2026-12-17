@@ -56,7 +56,7 @@ public sealed class WebTabService : IDisposable
         return info;
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal AppSettings? FrozenSettings { get; set; }
 #endif
 
@@ -175,7 +175,7 @@ public sealed class WebTabService : IDisposable
                 catch (Exception ex) { CrashReporter.Write(ex, "text-preview-style"); }
             };
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             var cfg = FrozenSettings ?? throw new InvalidOperationException("站点配置尚未就绪。");
 #else
             var cfg = AppSettings.LoadOrDefault();

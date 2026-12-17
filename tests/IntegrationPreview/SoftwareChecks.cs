@@ -267,6 +267,13 @@ static class SoftwareChecks
 
             Task<bool> ActivatePreview() => (Task<bool>)Call("ActivateWorkspaceAsync")!;
 
+            // A simulated WPF click alone does not grant the test host Windows foreground rights.
+            if (GetForegroundWindow() != parentWindow)
+            {
+                Console.WriteLine("Focusing the test window once before the measured round trips.");
+                System.Windows.Automation.AutomationElement.FromHandle(parentWindow).SetFocus();
+                await Task.Delay(180);
+            }
             int foreground = 0, returns = 0, complete = 0;
             Console.WriteLine("Preview fixture: production workspace activation with cooperative return permission, simulated button clicks.");
             string[] destinations = ["qa1", "home", "files", "qa2"];

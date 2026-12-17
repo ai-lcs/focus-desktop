@@ -36,7 +36,7 @@ internal sealed class ExternalWindowLayout : IDisposable
     {
         if (GetWindow(window, 4) != IntPtr.Zero) return true; // Preserve owned dialogs.
         if (!Capture(window)) return Fail("placement unavailable");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         bool StillCurrent() => !_disposed && GetProp(window, _marker) == new IntPtr(1)
             && (current == null || current());
         if (!StillCurrent()) return false;
@@ -53,7 +53,7 @@ internal sealed class ExternalWindowLayout : IDisposable
 #endif
         if (IsZoomed(window) || IsIconic(window))
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             // SW_SHOWNOACTIVATE restores without requesting the foreground.
             if (!ShowWindowAsync(window, 4)) return Fail("restore denied");
             _fitted.Add(window);
@@ -72,7 +72,7 @@ internal sealed class ExternalWindowLayout : IDisposable
         if (!GetWindowRect(window, out var rect)) return false;
         var frame = rect;
         if (DwmGetWindowAttribute(window, 9, out Rect measured, Marshal.SizeOf<Rect>()) == 0) frame = measured;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (MatchesViewport(frame, viewport)) return true;
 #endif
         var left = viewport.Left - (frame.Left - rect.Left);
@@ -80,7 +80,7 @@ internal sealed class ExternalWindowLayout : IDisposable
         var right = viewport.Right + (rect.Right - frame.Right);
         var bottom = viewport.Bottom + (rect.Bottom - frame.Bottom);
         if (!SetWindowPos(window, IntPtr.Zero, left, top, right - left, bottom - top, 0x0010 | 0x0004 | 0x0200 | 0x4000)) return Fail("position denied");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _fitted.Add(window);
 #endif
         for (var attempt = 0; attempt < 30; attempt++)

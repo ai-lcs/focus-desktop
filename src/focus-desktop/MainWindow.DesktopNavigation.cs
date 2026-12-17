@@ -1,4 +1,4 @@
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
 using System.Windows;
 using System.Windows.Interop;
 using focus_desktop.Services;

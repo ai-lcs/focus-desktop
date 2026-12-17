@@ -64,7 +64,7 @@ public partial class MainWindow : Window
         InlineClockRegion.Visibility = Visibility.Visible;
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     public MainWindow(AppOptions options, FocusModeService focus, WebTabService web, AppSettings cfg)
         : this(options, focus, cfg, new HomeBrowser(web)) { }
 #elif INTEGRATION
@@ -91,7 +91,7 @@ public partial class MainWindow : Window
         StartupProbe.Mark("windowConstructed");
         _web = home.Web;
         _homeViewport = home.Viewport;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _exitPhrase = cfg.ExitPhrase;
         _web.FrozenSettings = cfg;
 #endif
@@ -125,7 +125,7 @@ public partial class MainWindow : Window
         Left = 0;
         Top = 0;
         // 预览/首次配置：普通可切换窗口，方便用户在浏览器中复制网址。
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         Topmost = false;
         WindowState = WindowState.Maximized;
 #else
@@ -153,7 +153,7 @@ public partial class MainWindow : Window
         FocusQuote.Text = cfg.FocusQuote;
 
         // 番茄钟（桌面版设计控件，自带环形进度/模式按钮/蜂鸣）
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         PomoControl.SetPreviewMode(true);
 #else
         PomoControl.SetPreviewMode(options.Preview || options.Dev || _firstRunWizardPending);
@@ -207,7 +207,7 @@ public partial class MainWindow : Window
         if (!await pending.Task.WaitAsync(TimeSpan.FromSeconds(15)) || pending != _ready || !IsVisible
             || !IsLoaded || !ExitButton.IsEnabled)
             throw new InvalidOperationException("首页或退出入口尚未准备好。");
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (!CanEnterDesktop) throw new InvalidOperationException("首页或退出入口尚未就绪。");
 #elif INTEGRATION
         if (!_homeReady || !_bars.Header.IsVisible || !_bars.Header.IsEnabled)
@@ -334,7 +334,7 @@ public partial class MainWindow : Window
 
     internal void ReturnToFocusDesk()
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (_closed) return;
         _softwareWindows?.CancelRequests();
 #endif
@@ -343,7 +343,7 @@ public partial class MainWindow : Window
         Topmost = _focus.IsActive;
         if (_focus.TryGetAppBarLayout(out var layout)) ApplyAppBarWorkArea(layout.WorkArea);
         else WindowState = WindowState.Maximized;
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         _ = ActivateWorkspaceAsync();
 #else
         Activate();
@@ -351,7 +351,7 @@ public partial class MainWindow : Window
 #endif
     }
 
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
     internal void ReportFocusRecoveryError(string reason)
     {
         _focused.Stop();
@@ -1252,7 +1252,7 @@ public partial class MainWindow : Window
 
     private void ExitButton_Click(object sender, RoutedEventArgs e)
     {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
         if (!_focus.IsActive)
         {
             Close();
@@ -1273,13 +1273,13 @@ public partial class MainWindow : Window
 #endif
         if (dlg.ShowDialog() == true)
         {
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (!_focus.IsActive || Session.Pomodoro.BlocksExit) return;
 #endif
             _focus.Exit();
-#if DESKTOP_ALPHA
+#if FULL_DESKTOP
             if (_focus.HasRecoveryResponsibility)
-                MessageBox.Show("系统恢复尚未确认，请在退出后运行「恢复桌面」。", "Focus Desk Alpha");
+                MessageBox.Show("系统恢复尚未确认，请在退出后运行「恢复桌面」。", "Focus Desk");
 #endif
             Application.Current.Shutdown();
         }
@@ -1482,13 +1482,12 @@ public partial class MainWindow : Window
         if (msg == WmQueryPrepareUninstall)
         {
             handled = true;
-            return _options.Preview || _firstRunWizardPending ? IntPtr.Zero : new IntPtr(1);
+            return _options.Preview || _firstRunWizardPending || _focus.HasRecoveryResponsibility ? IntPtr.Zero : new IntPtr(1);
         }
         if (msg == WmPrepareUninstall)
         {
             handled = true;
-            if (_options.Preview || _firstRunWizardPending) return IntPtr.Zero;
-            try { _focus.ExitIfActive(); } catch { }
+            if (_options.Preview || _firstRunWizardPending || _focus.HasRecoveryResponsibility) return IntPtr.Zero;
             _recoveryExitDone = true;
             Application.Current.Shutdown();
             return IntPtr.Zero;
