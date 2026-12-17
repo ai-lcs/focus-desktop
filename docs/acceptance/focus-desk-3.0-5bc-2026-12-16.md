@@ -18,7 +18,7 @@
 
 ## 小范围验证
 
-交付目录为 `D:\focus-desktop-handoff\output\FocusDesk-5BC`，下表文件均在其 `evidence` 子目录。运行验证使用隔离配置、本地站点与合成样本。
+交付目录为 `..\output\FocusDesk-5BC`，下表文件均在其 `evidence` 子目录。运行验证使用隔离配置、本地站点与合成样本。
 
 | 范围 | 观察结果 | 记录 |
 | --- | --- | --- |

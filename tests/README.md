@@ -73,7 +73,7 @@ ProfileLeaseProbe 只在随机临时目录中创建合成文件，验证跨进�
 `fixtures/DockTestApp` 是可丢弃的普通 WPF/Win32 程序。构建不会启动应用，也不会改系统状态：
 
 ```powershell
-$dotnet = 'C:\Users\LCS\.dotnet\dotnet.exe'
+$dotnet = (Get-Command dotnet.exe).Source
 & $dotnet build .\tests\fixtures\DockTestApp\DockTestApp.csproj -c Debug
 ```
 
@@ -99,7 +99,7 @@ Start-Process -FilePath $exe -WorkingDirectory $work -ArgumentList $arguments
 `EntryProbe` 默认只解析一个明确指定的 `.lnk` 或 `.exe`，输出类型、稳定 ID、AUMID 和可执行文件路径；不会启动应用，也不在控制台打印参数或工作目录。`--out=<路径>` 会以“仅新建”方式写完整入口 JSON，文件中包含启动参数和工作目录，应只对明确的测试快捷方式使用并保存在私有证据目录。只有显式传 `--launch` 才会启动该入口：
 
 ```powershell
-$dotnet = 'C:\Users\LCS\.dotnet\dotnet.exe'
+$dotnet = (Get-Command dotnet.exe).Source
 & $dotnet run --project .\tests\EntryProbe\EntryProbe.csproj -- --resolve 'D:\path\测试编辑器.lnk' '--out=D:\path\fixture-entry.json'
 ```
 

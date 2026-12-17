@@ -4,7 +4,7 @@
 
 **当前交付为桌面候选版。** 无锁预览和无接管专项已完成小范围验证。真实桌面接管、双栏和系统恢复待独立 Windows 会话验收，启动目标未达标。未更改已安装的 2.1.5 或迁移正式用户数据。
 
-交付目录为 `D:\focus-desktop-handoff\output\FocusDesk-5DE`。日常使用请选 Preview。DesktopAlpha 仅限独立会话，首次手动进入成功后再启动会自动接管。保留完整程序和 alpha-data，恢复步骤见桌面恢复说明。两版不可混用数据。
+交付目录为 `..\output\FocusDesk-5DE`。日常使用请选 Preview。DesktopAlpha 仅限独立会话，首次手动进入成功后再启动会自动接管。保留完整程序和 alpha-data，恢复步骤见桌面恢复说明。两版不可混用数据。
 
 ## 5D 全屏与硬性专注
 

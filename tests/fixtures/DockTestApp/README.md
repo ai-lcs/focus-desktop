@@ -5,7 +5,7 @@
 在仓库根目录构建：
 
 ```powershell
-$dotnet = "C:\Users\LCS\.dotnet\dotnet.exe"
+$dotnet = (Get-Command dotnet.exe).Source
 & $dotnet build .\tests\fixtures\DockTestApp\DockTestApp.csproj -c Debug
 ```
 
