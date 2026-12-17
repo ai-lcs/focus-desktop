@@ -415,7 +415,9 @@ public partial class MainWindow
                 if (_settingsPending) { _settingsPending = false; PostHome(new { type = "settings" }); }
                 return;
             }
-            if (!_homeReady || (_activeTab != "home" && type is not ("photoFailed" or "goal" or "appearance"))) return;
+            // A damaged background can fail between the initial snapshot and the first animation frame.
+            if (!_homeReady && (_ack == 0 || type != "photoFailed")) return;
+            if (_activeTab != "home" && type is not ("photoFailed" or "goal" or "appearance")) return;
             _ack = id;
             var p = Session.Pomodoro;
 #if FULL_DESKTOP
