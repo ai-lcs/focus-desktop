@@ -86,10 +86,6 @@ public partial class MainWindow
         MainLayout.Children.Add(_bars.Header);
         MainLayout.Children.Add(_bars.Sidebar);
         MainLayout.Children.Add(_fileStrip);
-        MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(_softwareNotice, 4);
-        Grid.SetColumnSpan(_softwareNotice, 2);
-        MainLayout.Children.Add(_softwareNotice);
         _softwareEntries = cfg.ExternalApps?.OrderBy(x => x.Order).ToArray() ?? [];
         _web.ViewCreated += TrackSiteIcon;
         _web.ViewCreated += TrackFirstLoad;

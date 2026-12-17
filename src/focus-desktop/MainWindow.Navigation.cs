@@ -90,7 +90,7 @@ public partial class MainWindow
                 case "app": _ = ActivateSoftwareAsync(id); break;
                 case "exit": ExitButton_Click(this, new RoutedEventArgs()); break;
             }
-        }, _systemControls.Host, power);
+        }, _systemControls.Host, power, _softwareNotice);
         _bars.Sidebar.Width = 88;
         RefreshNavigation("");
     }
@@ -303,7 +303,7 @@ public partial class MainWindow
         long request = ++_selection;
         _activeTab = id;
         if (id == "files" || tab != null && IsFile(tab)) _readingTab = id;
-        HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Collapsed;
+        HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Hidden;
         FilesView.Visibility = id == "files" ? Visibility.Visible : Visibility.Collapsed;
         if (tab != null) DisplayTab(tab);
         WebHost.Visibility = tab != null ? Visibility.Visible : Visibility.Collapsed;

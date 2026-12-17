@@ -222,11 +222,23 @@ internal static class AlphaChecks
                 && System.Windows.Automation.AutomationProperties.GetAutomationId(software) == "app_" + fixture.Id,
                 "configured app is on the detached product sidebar");
             var tabCount = web.Tabs.Count;
+            var bars = Field<object>(main, "_bars");
+            var tabs = Field<StackPanel>(bars, "_fixed");
+            var firstTab = tabs.Children[0];
+            var contentHeight = main.MainLayout.RowDefinitions[2].ActualHeight;
             Click(software);
+            main.UpdateLayout();
+            Check(main.MainLayout.RowDefinitions[2].ActualHeight == contentHeight
+                && Window.GetWindow(Field<TextBlock>(main, "_softwareNotice")) == dock,
+                "software notices keep the workspace size stable");
+            var send = Field<Action<string, string>>(bars, "_send");
             Check(Field<TextBlock>(main, "_softwareNotice").Text.Contains("进入专注模式")
                 && !focus.IsActive && web.Tabs.Count == tabCount, "sidebar click before takeover reports restriction without adding a tab");
             Check(main.MainLayout.ColumnDefinitions[0].ActualWidth == 0 && main.MainLayout.RowDefinitions[0].ActualHeight == 0,
                 "detached navigation leaves no duplicate inset");
+            send("tab", "files");
+            send("tab", "home");
+            Check(ReferenceEquals(firstTab, tabs.Children[0]), "keep navigation controls on page switches");
             await Capture(System.Windows.Application.Current.Windows.OfType<TopBarWindow>().Single(), "topbar");
             Check(dock.IsVisible && dock.Content is FrameworkElement { IsVisible: true } && main.CanEnterDesktop, "fixed rail keeps exit");
         }

@@ -43,6 +43,7 @@ internal sealed class PreviewBars
     private readonly TextBlock _timer = Label("", 13);
     private readonly Button _mini;
     private readonly Dictionary<string, Button> _apps = new();
+    private readonly List<Action<string>> _selectTab = new();
     private (string Tabs, string Active, string External) _last;
 
     public Grid Header { get; } = new() { Background = Brushes.Transparent };
@@ -101,7 +102,7 @@ internal sealed class PreviewBars
         _mini.Visibility = mini.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    public PreviewBars(Action<string, string> send, FrameworkElement controls, FrameworkElement battery)
+    public PreviewBars(Action<string, string> send, FrameworkElement controls, FrameworkElement battery, FrameworkElement softwareNotice)
 #else
     public PreviewBars(Action<string, string> send)
 #endif
@@ -172,6 +173,11 @@ internal sealed class PreviewBars
         var prefs = RailButton(Icon("settings", 25), "设置", "settings");
         DockPanel.SetDock(prefs, Dock.Bottom);
         rail.Children.Add(prefs);
+#if INTEGRATION
+        // Keep transient status off the grid hosting the native browser windows.
+        DockPanel.SetDock(softwareNotice, Dock.Bottom);
+        rail.Children.Add(softwareNotice);
+#endif
         var apps = new StackPanel();
         _clock.FontWeight = FontWeights.SemiBold;
         _clock.Margin = new Thickness(0, 2, 0, 20);
@@ -216,14 +222,22 @@ internal sealed class PreviewBars
         var tabs = state.GetProperty("tabs");
         var active = state.GetProperty("active").GetString()!;
         var external = state.GetProperty("external").GetString()!;
-        var next = (tabs.GetRawText(), active, external);
+        var next = (Tabs: tabs.GetRawText(), active, external);
         if (_last == next) return;
+        var rebuildTabs = _last.Tabs != next.Tabs;
         _last = next;
         foreach (var (key, button) in _apps)
         {
             button.Background = key == external ? Selected : Brushes.Transparent;
             button.Foreground = key == external ? Accent : Ink;
         }
+        var selectedTab = external.Length == 0 ? active : "";
+        if (!rebuildTabs)
+        {
+            foreach (var select in _selectTab) select(selectedTab);
+            return;
+        }
+        _selectTab.Clear();
         _fixed.Children.Clear();
         _tabs.Children.Clear();
         AddTab("home", "首页", Glyph("home", 16), false);
@@ -239,14 +253,12 @@ internal sealed class PreviewBars
 
         void AddTab(string id, string name, FrameworkElement icon, bool web)
         {
-            bool current = active == id && external.Length == 0;
 #if INTEGRATION
             var title = Label(name, web ? 11.5 : 13);
 #else
             var title = Label(name, web ? 12 : 13);
 #endif
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            title.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
             title.Margin = new Thickness(web ? 5 : 6, 0, 0, 0);
             var content = new DockPanel { Children = { icon, title } };
             var open = ActionButton(content, name, "tab", id, web ? 1 : 6);
@@ -255,7 +267,6 @@ internal sealed class PreviewBars
             if (web && _siteIcons.TryGetValue(id, out var slot)) slot.Attach(open, (Border)icon);
 #endif
             open.MinWidth = web ? 0 : 34;
-            open.Foreground = current ? Accent : Dim;
             var row = new DockPanel();
             if (web)
             {
@@ -268,12 +279,22 @@ internal sealed class PreviewBars
             var tab = new Border
             {
                 Child = row, Tag = title, Height = 35, CornerRadius = new CornerRadius(8),
-                BorderBrush = current ? new SolidColorBrush(Color.FromArgb(122, 99, 243, 212)) : Line,
                 BorderThickness = new Thickness(web ? 1 : 0),
                 Padding = new Thickness(web ? 3 : 0, 0, web ? 1 : 0, 0),
-                Background = current ? Selected : web ? new SolidColorBrush(Color.FromArgb(9, 182, 230, 255)) : Brushes.Transparent,
                 Margin = new Thickness(1.5, 0, 1.5, 0)
             };
+            var background = web ? new SolidColorBrush(Color.FromArgb(9, 182, 230, 255)) : Brushes.Transparent;
+            void Select(string selected)
+            {
+                var current = selected == id;
+                if (tab.Background != null && current == (tab.Background == Selected)) return;
+                title.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
+                open.Foreground = current ? Accent : Dim;
+                tab.BorderBrush = current ? new SolidColorBrush(Color.FromArgb(122, 99, 243, 212)) : Line;
+                tab.Background = current ? Selected : background;
+            }
+            _selectTab.Add(Select);
+            Select(selectedTab);
             if (web) _tabs.Children.Add(tab);
             else _fixed.Children.Add(tab);
         }

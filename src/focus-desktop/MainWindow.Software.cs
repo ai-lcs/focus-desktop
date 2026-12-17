@@ -16,7 +16,9 @@ public partial class MainWindow
     private string _activeSoftware = "";
     private readonly TextBlock _softwareNotice = new()
     {
-        Visibility = Visibility.Collapsed, Padding = new Thickness(14, 6, 14, 6),
+        Visibility = Visibility.Collapsed, Padding = new Thickness(4, 6, 4, 6),
+        FontSize = 12, TextAlignment = TextAlignment.Center, MaxHeight = 104,
+        TextTrimming = TextTrimming.CharacterEllipsis,
         Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(12, 47, 63)),
         Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
     };
@@ -118,6 +120,8 @@ public partial class MainWindow
 
     private void SetSoftwareNotice(string text)
     {
+        if (_softwareNotice.Text == text) return;
+        _softwareNotice.ToolTip = text;
         _softwareNotice.Text = text;
         _softwareNotice.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -133,7 +137,7 @@ public partial class MainWindow
         var watch = Stopwatch.StartNew();
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || _closed) return false;
-        Activate();
+        if (GetForegroundWindow() != hwnd) Activate();
         if (GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
 
         // Let the navigation click finish before restoring input to the selected page.
@@ -151,7 +155,7 @@ public partial class MainWindow
                 {
                     var page = _activeTab == "home" ? _homeView :
                         NavigationTabs.FirstOrDefault(t => t.Id == _activeTab)?.View;
-                    if (page is { IsDisposed: false, Visible: true, CanFocus: true }) page.Focus();
+                    if (page is { IsDisposed: false, Visible: true, CanFocus: true, ContainsFocus: false }) page.Focus();
                 }
                 App.SmokeLog($"switch back: {(main ? "page" : "dialog")} {watch.ElapsedMilliseconds}ms");
                 return true;
@@ -193,7 +197,7 @@ public partial class MainWindow
             var activation = windows.ActivateAsync(entry, intent);
             if (await Task.WhenAny(activation, Task.Delay(450)) != activation && windows.IsCurrentIntent(intent)
                 && _activeSoftware != id)
-                SetSoftwareNotice($"正在打开 {entry.DisplayName}…  可切回网页或文件，软件会继续启动。");
+                SetSoftwareNotice($"正在打开\n{entry.DisplayName}…");
             var result = await activation;
             if (request != _switchRequest || !windows.IsCurrentIntent(intent) || result.Superseded) return;
             var status = result.Activated ? "confirmed" : result.LaunchPending ? "pending" : result.Error;
