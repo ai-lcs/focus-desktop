@@ -48,6 +48,7 @@ internal static class AlphaChecks
     static async Task Run(string root)
     {
         Directory.CreateDirectory(root);
+        LayoutChecks.Run(Check);
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         async Task Capture(FrameworkElement window, string name)
         {
@@ -183,6 +184,7 @@ internal static class AlphaChecks
             && Math.Abs(main.MainLayout.RowDefinitions[0].ActualHeight - 52) < 1,
             "empty rail and exit restored after release");
 
+        await LayoutChecks.CheckWindowsAsync(main, Check);
         var timer = main.CurrentSession.Pomodoro;
         timer.SetPreviewMode(false);
         timer.ToggleHardFocus();
@@ -195,9 +197,24 @@ internal static class AlphaChecks
             {
                 await Capture(dialog, "hard-focus");
                 Check(timer.BlocksExit && !dialog.InputBox.IsEnabled && !dialog.ConfirmButton.IsEnabled, "hard focus blocks confirmation");
+                Check(dialog.SessionStatus.Text.Contains("剩余"), "live exit countdown");
+                main.CurrentSession.ToggleFree();
+                focus.Recover();
+                Check(!HardFocus.Active && !timer.HardWanted && !timer.IsRunning && timer.CurrentPhase == PomodoroService.Phase.Idle
+                    && dialog.InputBox.IsEnabled && dialog.ConfirmButton.IsEnabled && main.CurrentSession.FreeRunning,
+                    "simulated rollback unlocks open dialog and preserves free timer");
+                main.CurrentSession.ResetFree();
+                timer.ToggleHardFocus();
+                timer.Start();
+                Check(!timer.BlocksExit && dialog.InputBox.IsEnabled, "recovery returns to preview");
+                timer.SetPreviewMode(false);
+                timer.ToggleHardFocus();
+                timer.Start();
+                Check(timer.BlocksExit && !dialog.InputBox.IsEnabled, "fresh explicit start locks again");
                 typeof(PomodoroService).GetField("_deadline", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timer, TimeSpan.Zero);
-                timer.OnSecond();
-                Check(!timer.BlocksExit && dialog.InputBox.IsEnabled, "simulated work deadline releases exit");
+                await Task.Delay(1300);
+                Check(!timer.BlocksExit && dialog.InputBox.IsEnabled && dialog.ConfirmButton.IsEnabled
+                    && !dialog.SessionStatus.Text.Contains("剩余"), "simulated work deadline releases exit");
                 dialog.InputBox.Text = "错误";
                 Click(dialog.ConfirmButton);
                 Check(dialog.ErrorText.Text.Contains("不一致"), "reject wrong phrase");

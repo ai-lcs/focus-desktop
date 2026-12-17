@@ -186,6 +186,8 @@ internal sealed class DockWindow : Window
             _windows = windows;
             _appBar = appBar;
 #if DESKTOP_ALPHA
+            windows.RefitFailed += main.ReportViewportFailure;
+            windows.WorkspaceObscured += main.ReturnToFocusDesk;
             main.AttachDesktopSoftware(_windows);
 #endif
         }
@@ -209,6 +211,8 @@ internal sealed class DockWindow : Window
         {
             _isClosed = true;
 #if DESKTOP_ALPHA
+            _windows.RefitFailed -= _main.ReportViewportFailure;
+            _windows.WorkspaceObscured -= _main.ReturnToFocusDesk;
             _main.DetachDesktopSoftware(_windows);
             Content = null;
             _main.RestoreDesktopSidebar();
@@ -292,7 +296,9 @@ internal sealed class DockWindow : Window
         WindowTransitions.SetVisible(this, false);
 #if DESKTOP_ALPHA
         if (_topBar != null) _topBar.AppBar.LayoutChanged -= OnAppBarLayoutChanged;
-        return _appBar.Release() && (_topBar?.Release() ?? true);
+        var railReleased = _appBar.Release();
+        var headerReleased = _topBar?.Release() ?? true;
+        return railReleased && headerReleased;
 #else
         if (_topBar != null && !_topBar.Release()) return false;
         return _appBar.Release();
@@ -380,14 +386,17 @@ internal sealed class DockWindow : Window
     private void OnAppBarLayoutChanged(AppBarLayout? layout)
     {
 #if DESKTOP_ALPHA
-        if (_changingLayout || _releasing || _topBar?.Layout is not { } top) return;
-        // Shell can notify the top bar before the rail publishes its new DPI-scaled width.
-        if (layout == _appBar.Layout && layout is { } rail && top.WorkArea.Left != rail.ApprovedBounds.Right)
+        if (_changingLayout || _releasing || layout == null) return;
+        // Wait for both HWNDs to process WM_DPICHANGED before refitting the selected app.
+        _changingLayout = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
         {
-            if (!_topBar.AppBar.Reposition()) OnRegistrationLost("Windows 未能同步顶部栏与软件栏的工作区。");
-            return;
-        }
-        ApplyLayout(top.WorkArea);
+            if (_isClosed || _releasing || _topBar == null) return;
+            var ready = _appBar.Reposition() && _topBar.AppBar.Reposition();
+            _changingLayout = false;
+            if (ready && _topBar.Layout is { } top) ApplyLayout(top.WorkArea);
+            else OnRegistrationLost("Windows 未能同步顶部栏与软件栏的工作区。");
+        }));
 #else
         if (layout is { } current)
         {

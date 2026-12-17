@@ -150,17 +150,48 @@ public sealed class ExternalAppWindowService : IDisposable
     internal DesktopRect? Viewport { get; set; }
 
 #if DESKTOP_ALPHA
-    private IntPtr _selectedWindow;
+    private const int MoveSizeStart = 0x000A, MoveSizeEnd = 0x000B, LocationChange = 0x800B;
+    private IntPtr _moveHook, _locationHook;
+    private volatile IntPtr _selectedWindow;
+    private volatile bool _externalRequested;
+    internal event Action? WorkspaceObscured;
+    private bool _dragging;
+    private long _refitVersion;
+    private long _refitting;
+    internal event Action? RefitFailed;
 
-    internal async Task<bool> UpdateViewportAsync(DesktopRect viewport)
+    internal Task<bool> UpdateViewportAsync(DesktopRect viewport)
     {
-        if (_disposed || Viewport == viewport) return true;
         Viewport = viewport;
+        return RefitAsync();
+    }
+
+    private async Task<bool> RefitAsync()
+    {
+        var version = ++_refitVersion;
         var selected = _selectedWindow;
-        if (!_layout.CanRefit(selected) || !IsWindowVisible(selected)) return true;
-        var fitted = await _layout.FitAsync(selected, viewport);
-        return fitted || _disposed || Viewport != viewport || selected != _selectedWindow
-            || !_layout.CanRefit(selected) || !IsWindowVisible(selected);
+        bool Current() => !_disposed && version == _refitVersion && selected == _selectedWindow
+            && !_dragging && GetForegroundWindow() == selected && IsWindowVisible(selected)
+            && IsWindowEnabled(selected) && !IsIconic(selected);
+        if (selected == IntPtr.Zero || Viewport is not { } viewport || !Current()) return true;
+        _refitting = version;
+        try { return await _layout.FitAsync(selected, viewport, Current) || !Current(); }
+        finally { if (_refitting == version) _refitting = 0; }
+    }
+
+    private async Task ScheduleRefitAsync()
+    {
+        var version = ++_refitVersion;
+        await Task.Delay(100);
+        if (!_disposed && version == _refitVersion && !await RefitAsync()) RefitFailed?.Invoke();
+    }
+
+    private void SelectWindow(IntPtr hwnd)
+    {
+        _selectedWindow = hwnd;
+        _dragging = false;
+        _refitting = 0;
+        _refitVersion++;
     }
 #endif
 
@@ -212,6 +243,15 @@ public sealed class ExternalAppWindowService : IDisposable
             _minimizeHook = IntPtr.Zero;
             throw new InvalidOperationException($"无法监听应用窗口关闭，Win32 错误码 {Marshal.GetLastWin32Error()}。");
         }
+#if DESKTOP_ALPHA
+        _moveHook = SetWinEventHook(MoveSizeStart, MoveSizeEnd, IntPtr.Zero, _winEventProc, 0, 0, WineventOutOfContext);
+        _locationHook = SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, _winEventProc, 0, 0, WineventOutOfContext);
+        if (_moveHook == IntPtr.Zero || _locationHook == IntPtr.Zero)
+        {
+            Dispose();
+            throw new InvalidOperationException("无法监听应用窗口尺寸变化。");
+        }
+#endif
     }
 
     public bool IsExternalWindowForeground
@@ -258,7 +298,14 @@ public sealed class ExternalAppWindowService : IDisposable
         return ownerChain.Any(identity => IdentityMatches(entry, identity));
     }
 
-    public long BeginIntent(string entryId) => _intents.Begin(entryId);
+    public long BeginIntent(string entryId)
+    {
+#if DESKTOP_ALPHA
+        _externalRequested = true;
+        SelectWindow(IntPtr.Zero);
+#endif
+        return _intents.Begin(entryId);
+    }
 
     public bool IsCurrentIntent(long intent) => !_disposed && _intents.IsCurrent(intent);
 
@@ -271,6 +318,13 @@ public sealed class ExternalAppWindowService : IDisposable
         }
 
         var foreground = GetForegroundWindow();
+#if DESKTOP_ALPHA
+        if (foreground != IntPtr.Zero)
+        {
+            GetWindowThreadProcessId(foreground, out var pid);
+            if (pid != Environment.ProcessId && !IsOrdinaryApplication(foreground)) return false;
+        }
+#endif
         foreach (var entry in _entries)
         {
             var processCache = new Dictionary<uint, ExternalWindowIdentity>();
@@ -358,9 +412,10 @@ public sealed class ExternalAppWindowService : IDisposable
             // FitAsync captures the original minimized placement before requesting restore.
             if ((Viewport == null || GetWindow(hwnd, GwOwner) != IntPtr.Zero) && IsIconic(hwnd))
                 ShowWindowAsync(hwnd, SwRestore);
-            while (Viewport is { } viewport)
+            for (var attempt = 0; Viewport is { } viewport; attempt++)
             {
-                var fitted = await _layout.FitAsync(hwnd, viewport);
+                if (attempt == 3) return new ActivationAttempt(false, false, "工作区尺寸持续变化，请稍后重试。");
+                var fitted = await _layout.FitAsync(hwnd, viewport, () => IsCurrentIntent(intent) && Viewport == viewport);
                 if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
                 if (Viewport != viewport) continue;
                 if (!fitted) return new ActivationAttempt(false, false, "应用未能完整铺满工作区，请检查窗口大小或权限。");
@@ -388,7 +443,8 @@ public sealed class ExternalAppWindowService : IDisposable
             RecordForegroundWindow(entry, hwnd);
 #endif
 #if DESKTOP_ALPHA
-            _selectedWindow = hwnd;
+            SelectWindow(hwnd);
+            _ = ScheduleRefitAsync();
 #endif
             return new ActivationAttempt(true, false, null);
         }, DispatcherPriority.Input);
@@ -406,7 +462,8 @@ public sealed class ExternalAppWindowService : IDisposable
     {
         _intents.Cancel();
 #if DESKTOP_ALPHA
-        _selectedWindow = IntPtr.Zero;
+        _externalRequested = false;
+        SelectWindow(IntPtr.Zero);
 #endif
     }
 
@@ -438,6 +495,10 @@ public sealed class ExternalAppWindowService : IDisposable
         if (_foregroundHook != IntPtr.Zero) UnhookWinEvent(_foregroundHook);
         if (_minimizeHook != IntPtr.Zero) UnhookWinEvent(_minimizeHook);
         if (_destroyHook != IntPtr.Zero) UnhookWinEvent(_destroyHook);
+#if DESKTOP_ALPHA
+        if (_moveHook != IntPtr.Zero) UnhookWinEvent(_moveHook);
+        if (_locationHook != IntPtr.Zero) UnhookWinEvent(_locationHook);
+#endif
         _foregroundHook = IntPtr.Zero;
         _minimizeHook = IntPtr.Zero;
         _destroyHook = IntPtr.Zero;
@@ -476,10 +537,20 @@ public sealed class ExternalAppWindowService : IDisposable
 #if INTEGRATION
         // 再次切换时只复核上次使用的窗口，句柄复用、弹窗禁用或身份变化仍走完整枚举。
         var recent = preferred;
+#if DESKTOP_ALPHA
+        // A newer document or dialog may have become active during the launch probe.
+        lock (_windowStateGate)
+        {
+            if (_recentWindows.TryGetValue(entry.Id, out var latest)
+                && (recent == IntPtr.Zero || latest == GetForegroundWindow()))
+                recent = latest;
+        }
+#else
         if (recent == IntPtr.Zero)
         {
             lock (_windowStateGate) _recentWindows.TryGetValue(entry.Id, out recent);
         }
+#endif
         if (recent != IntPtr.Zero && IsWindowVisible(recent) && IsWindowEnabled(recent)
             && !IsCloaked(recent) && IsEligibleWindow(recent) && (includeMinimized || !IsIconic(recent))
             && TryGetOwnerChain(recent, entry, processCache, out var chain, out _)
@@ -509,6 +580,9 @@ public sealed class ExternalAppWindowService : IDisposable
 
         var selected = candidates
             .OrderByDescending(item => item.Modal)
+#if DESKTOP_ALPHA
+            .ThenByDescending(item => IsWindowEnabled(item.Handle))
+#endif
             .ThenByDescending(item => item.Recent)
             .ThenBy(item => item.Minimized)
             .Select(item => (IntPtr?)item.Handle)
@@ -565,6 +639,18 @@ public sealed class ExternalAppWindowService : IDisposable
 
     private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint eventThread, uint eventTime)
     {
+#if DESKTOP_ALPHA
+        if (eventType is MoveSizeStart or MoveSizeEnd or LocationChange)
+        {
+            if (_disposed || hwnd == IntPtr.Zero || hwnd != _selectedWindow || objectId != ObjectIdWindow
+                || childId != ChildIdSelf || GetWindow(hwnd, GwOwner) != IntPtr.Zero) return;
+            if (eventType == MoveSizeStart) { _dragging = true; _refitVersion++; return; }
+            if (eventType == MoveSizeEnd) { _dragging = false; _refitting = 0; }
+            if (!_dragging && _refitting == 0 && !IsIconic(hwnd))
+                Dispatcher.CurrentDispatcher.InvokeAsync(ScheduleRefitAsync);
+            return;
+        }
+#endif
         if (eventType == EventSystemForeground)
         {
             var version = Interlocked.Increment(ref _foregroundEventVersion);
@@ -612,6 +698,9 @@ public sealed class ExternalAppWindowService : IDisposable
                         _recentWindows.Remove(key);
                     PublishKnownWindowsLocked();
                 }
+#if DESKTOP_ALPHA
+                if (_selectedWindow == IntPtr.Zero) return;
+#endif
                 if (!_activeOwnerChain.Contains(hwnd)) return;
                 activeEntryId = _activeEntryId;
                 revision = _activeWindowRevision;
@@ -622,6 +711,22 @@ public sealed class ExternalAppWindowService : IDisposable
 
         if (eventType != EventSystemForeground) return;
         if (foregroundVersion != Volatile.Read(ref _foregroundEventVersion) || GetForegroundWindow() != hwnd) return;
+#if DESKTOP_ALPHA
+        // A slow launch may put itself in front after the user has returned to a page.
+        // Confirm the same ordinary window once. Leave system UI and owned dialogs alone.
+        if (!_externalRequested && _keyboard?.IsInstalled == true && IsOrdinaryApplication(hwnd))
+        {
+            var intent = _intents.CurrentVersion;
+            System.Windows.Application.Current?.Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Delay(160);
+                if (IsCurrentIntent(intent) && !_externalRequested && _keyboard.IsInstalled
+                    && foregroundVersion == Volatile.Read(ref _foregroundEventVersion) && GetForegroundWindow() == hwnd)
+                    WorkspaceObscured?.Invoke();
+            });
+            return;
+        }
+#endif
         var foregroundProcessCache = new Dictionary<uint, ExternalWindowIdentity>();
         foreach (var entry in _entries)
         {
@@ -639,6 +744,16 @@ public sealed class ExternalAppWindowService : IDisposable
                 _activeWindowRevision++;
                 PublishKnownWindowsLocked();
             }
+#if DESKTOP_ALPHA
+            System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || _selectedWindow == IntPtr.Zero || GetForegroundWindow() != hwnd
+                    || foregroundVersion != Volatile.Read(ref _foregroundEventVersion)) return;
+                if (_selectedWindow != hwnd) SelectWindow(hwnd);
+                if (!_dragging && _refitting == 0 && GetWindow(hwnd, GwOwner) == IntPtr.Zero)
+                    _ = ScheduleRefitAsync();
+            });
+#endif
             return;
         }
 
@@ -652,8 +767,25 @@ public sealed class ExternalAppWindowService : IDisposable
             previousEntry = _activeEntryId;
             previousRevision = _activeWindowRevision;
         }
+#if DESKTOP_ALPHA
+        if (_selectedWindow == IntPtr.Zero || !IsOrdinaryApplication(hwnd)) return;
+#endif
         if (previousEntry != null) ScheduleActiveWindowCheck(previousEntry, previousRevision, currentIntent, IntPtr.Zero);
     }
+
+#if DESKTOP_ALPHA
+    private static bool IsOrdinaryApplication(IntPtr hwnd)
+    {
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == 0 || pid == Environment.ProcessId || !IsWindowVisible(hwnd) || !IsEligibleWindow(hwnd)
+            || GetWindow(hwnd, GwOwner) != IntPtr.Zero) return false;
+        var path = GetProcessIdentity(pid).ExecutablePath;
+        // Leave inaccessible windows, Windows shell, security and recovery UI alone.
+        return !string.IsNullOrEmpty(path) && !path.StartsWith(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+    }
+#endif
 
     private void FailClosedAfterWinEventError()
     {
@@ -689,6 +821,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 if (_activeWindowRevision != revision || !string.Equals(_activeEntryId, entryId, StringComparison.OrdinalIgnoreCase))
                     return;
                 entry = _entries.FirstOrDefault(item => string.Equals(item.Id, entryId, StringComparison.OrdinalIgnoreCase));
+#if !DESKTOP_ALPHA
                 if (unavailableWindow == IntPtr.Zero && _activeOwnerChain.Any(hwnd => IsWindow(hwnd) && !IsIconic(hwnd)))
                 {
                     _activeEntryId = null;
@@ -696,10 +829,14 @@ public sealed class ExternalAppWindowService : IDisposable
                     _activeWindowRevision++;
                     return;
                 }
+#endif
             }
             if (entry == null) return;
 
             var foreground = GetForegroundWindow();
+#if DESKTOP_ALPHA
+            if (_selectedWindow == IntPtr.Zero || (unavailableWindow == IntPtr.Zero && !IsOrdinaryApplication(foreground))) return;
+#endif
             var processCache = new Dictionary<uint, ExternalWindowIdentity>();
             if (foreground != IntPtr.Zero
                 && TryGetOwnerChain(foreground, entry, processCache, out var identities, out _)

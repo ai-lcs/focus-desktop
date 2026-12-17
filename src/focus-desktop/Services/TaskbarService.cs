@@ -192,22 +192,27 @@ public static class TaskbarService
     /// </summary>
     public static bool Show()
     {
-        if (!DesktopSessionCoordinator.IsHeldByCurrentThread) return false;
-
+        if (!RecoveryService.TryReadOriginalTaskbarState(out var original)) return false;
+        var restored = true;
         try
         {
-            if (RecoveryService.OriginalTaskbarState() is int state && !SetShellState(state)) return false;
+            if (original is int state) restored = SetShellState(state);
+        }
+        catch { restored = false; }
+        // Explorer may reject one change. Still undo every other change and show the trays.
+        try
+        {
             foreach (var cls in TrayWindowClasses)
             {
                 var hwnd = FindWindow(cls, null);
-                if (hwnd != IntPtr.Zero && !RestoreReveal(hwnd)) return false;
+                if (hwnd != IntPtr.Zero && !RestoreReveal(hwnd)) restored = false;
             }
             return TaskbarRestorePolicy.TryRestore(attempt =>
             {
                 ShowTaskbarsOnce();
                 Thread.Sleep(attempt == 0 ? 150 : 250);
                 return TaskbarLooksOnScreen();
-            });
+            }) && restored;
         }
         catch
         {

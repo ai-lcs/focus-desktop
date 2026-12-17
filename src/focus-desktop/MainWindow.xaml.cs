@@ -334,13 +334,21 @@ public partial class MainWindow : Window
 
     internal void ReturnToFocusDesk()
     {
+#if DESKTOP_ALPHA
+        if (_closed) return;
+        _softwareWindows?.CancelRequests();
+#endif
         WindowTransitions.SetVisible(this, true);
         if (!IsVisible) Show();
         Topmost = _focus.IsActive;
         if (_focus.TryGetAppBarLayout(out var layout)) ApplyAppBarWorkArea(layout.WorkArea);
         else WindowState = WindowState.Maximized;
+#if DESKTOP_ALPHA
+        _ = ActivateWorkspaceAsync();
+#else
         Activate();
         SetForegroundWindow(new WindowInteropHelper(this).Handle);
+#endif
     }
 
 #if DESKTOP_ALPHA
@@ -348,7 +356,7 @@ public partial class MainWindow : Window
     {
         _focused.Stop();
         SyncHome();
-        var action = RecoveryService.WasActiveLastTime()
+        var action = _focus.HasRecoveryResponsibility
             ? "恢复尚未确认，请退出后运行「恢复桌面」。" : "已退出专注，请重新启动。";
         MessageBox.Show($"{reason}\n\n{action}", "Focus Desk 恢复", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -1265,9 +1273,12 @@ public partial class MainWindow : Window
 #endif
         if (dlg.ShowDialog() == true)
         {
+#if DESKTOP_ALPHA
+            if (!_focus.IsActive || Session.Pomodoro.BlocksExit) return;
+#endif
             _focus.Exit();
 #if DESKTOP_ALPHA
-            if (RecoveryService.WasActiveLastTime())
+            if (_focus.HasRecoveryResponsibility)
                 MessageBox.Show("系统恢复尚未确认，请在退出后运行「恢复桌面」。", "Focus Desk Alpha");
 #endif
             Application.Current.Shutdown();

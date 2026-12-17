@@ -265,25 +265,22 @@ static class SoftwareChecks
             var hwndB = Handle(second);
             await Task.Delay(400);
 
-            async Task<bool> ActivatePreview()
-            {
-                w.Activate();
-                for (int n = 0; n < 12 && (GetForegroundWindow() != parentWindow || Active() != ""); n++)
-                    await Task.Delay(25);
-                return GetForegroundWindow() == parentWindow && Active() == "";
-            }
+            Task<bool> ActivatePreview() => (Task<bool>)Call("ActivateWorkspaceAsync")!;
 
             int foreground = 0, returns = 0, complete = 0;
-            Console.WriteLine("Preview fixture: explicit Activate() with cooperative return permission, simulated button clicks.");
+            Console.WriteLine("Preview fixture: production workspace activation with cooperative return permission, simulated button clicks.");
             string[] destinations = ["qa1", "home", "files", "qa2"];
+            var reading = web.Tabs.Single(t => t.Id.StartsWith("pdf-"));
             var watch = Stopwatch.StartNew();
             int attempts = quick ? 4 : 100;
             for (int i = 0; i < attempts; i++)
             {
                 var entry = samples[i % 2];
-                var startedHere = await ActivatePreview();
+                var startedHere = await ActivatePreview() && GetForegroundWindow() == parentWindow && Active() == "";
+                var timing = Stopwatch.StartNew();
                 await (Task)Call("ActivateSoftwareAsync", entry.Id)!;
                 var expected = i % 2 == 0 ? hwnd : hwndB;
+                var outbound = timing.ElapsedMilliseconds;
                 var actual = GetForegroundWindow();
                 var selected = Active() == entry.Id;
                 var notice = Notice();
@@ -291,14 +288,20 @@ static class SoftwareChecks
                 if (reached) foreground++;
                 else if (notice != "" && !notice.Contains("Windows")) throw new Exception("Switch failed " + notice);
                 var id = destinations[i % destinations.Length];
-                var returned = await ActivatePreview();
+                timing.Restart();
+                var returning = ActivatePreview();
                 Click(w, "tab_" + id);
+                var returned = await returning;
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 returned &= GetForegroundWindow() == parentWindow && Active() == "";
                 if (returned) returns++;
                 if (startedHere && reached && returned) complete++;
-                Console.WriteLine($"Round {i + 1}: start={startedHere}, expected={expected}, actual={actual}, selected={selected}, app={reached}, back={returned}, tab={id}, notice={notice}");
-                if ((string)Read("_activeTab")! != id || focus.IsActive || !session.FreeRunning ||
+                Console.WriteLine($"Round {i + 1}: start={startedHere}, expected={expected}, actual={actual}, selected={selected}, app={reached}, back={returned}, outMs={outbound}, backMs={timing.ElapsedMilliseconds}, tab={id}, notice={notice}");
+                var destination = id == "files" ? reading.Id : id;
+                if (id == "files")
+                    Check(await reading.View!.CoreWebView2.ExecuteScriptAsync("window.scrollY>400") == "true",
+                        "return to current reading tab kept scroll position");
+                if ((string)Read("_activeTab")! != destination || focus.IsActive || !session.FreeRunning ||
                     !tabs.SequenceEqual(web.Tabs.Select(t => t.View)) || File.Exists(Paths.SessionStateFile))
                     throw new Exception("State changed on round trip " + i);
             }

@@ -13,10 +13,9 @@ internal sealed class ExternalWindowLayout : IDisposable
     private readonly object _captureGate = new();
     private bool _disposed;
 
-#if DESKTOP_ALPHA
-    internal bool CanRefit(IntPtr window) =>
-        _fitted.Contains(window) && GetProp(window, _marker) == new IntPtr(1) && !IsIconic(window);
-#endif
+    private static bool MatchesViewport(Rect frame, DesktopRect viewport) =>
+        Math.Abs(frame.Left - viewport.Left) <= 1 && Math.Abs(frame.Top - viewport.Top) <= 1
+            && Math.Abs(frame.Right - viewport.Right) <= 1 && Math.Abs(frame.Bottom - viewport.Bottom) <= 1;
 
     internal bool Capture(IntPtr window)
     {
@@ -33,10 +32,15 @@ internal sealed class ExternalWindowLayout : IDisposable
         }
     }
 
-    internal async Task<bool> FitAsync(IntPtr window, DesktopRect viewport)
+    internal async Task<bool> FitAsync(IntPtr window, DesktopRect viewport, Func<bool>? current = null)
     {
         if (GetWindow(window, 4) != IntPtr.Zero) return true; // Preserve owned dialogs.
         if (!Capture(window)) return Fail("placement unavailable");
+#if DESKTOP_ALPHA
+        bool StillCurrent() => !_disposed && GetProp(window, _marker) == new IntPtr(1)
+            && (current == null || current());
+        if (!StillCurrent()) return false;
+#else
         if (_fitted.Add(window))
         {
             PostMessage(window, 0x001A, new IntPtr(0x002F), IntPtr.Zero);
@@ -46,28 +50,45 @@ internal sealed class ExternalWindowLayout : IDisposable
             await Task.Delay(32);
         }
         if (GetProp(window, _marker) != new IntPtr(1)) return false;
+#endif
         if (IsZoomed(window) || IsIconic(window))
         {
+#if DESKTOP_ALPHA
+            // SW_SHOWNOACTIVATE restores without requesting the foreground.
+            if (!ShowWindowAsync(window, 4)) return Fail("restore denied");
+            _fitted.Add(window);
+            for (var attempt = 0; attempt < 30 && (IsZoomed(window) || IsIconic(window)); attempt++)
+            {
+                await Task.Delay(16);
+                if (!StillCurrent()) return false;
+            }
+#else
             ShowWindowAsync(window, 9);
             for (var attempt = 0; attempt < 30 && (IsZoomed(window) || IsIconic(window)); attempt++)
                 await Task.Delay(16);
+#endif
             if (GetProp(window, _marker) != new IntPtr(1) || IsZoomed(window) || IsIconic(window)) return Fail("restore not acknowledged");
         }
         if (!GetWindowRect(window, out var rect)) return false;
         var frame = rect;
         if (DwmGetWindowAttribute(window, 9, out Rect measured, Marshal.SizeOf<Rect>()) == 0) frame = measured;
+#if DESKTOP_ALPHA
+        if (MatchesViewport(frame, viewport)) return true;
+#endif
         var left = viewport.Left - (frame.Left - rect.Left);
         var top = viewport.Top - (frame.Top - rect.Top);
         var right = viewport.Right + (rect.Right - frame.Right);
         var bottom = viewport.Bottom + (rect.Bottom - frame.Bottom);
         if (!SetWindowPos(window, IntPtr.Zero, left, top, right - left, bottom - top, 0x0010 | 0x0004 | 0x0200 | 0x4000)) return Fail("position denied");
+#if DESKTOP_ALPHA
+        _fitted.Add(window);
+#endif
         for (var attempt = 0; attempt < 30; attempt++)
         {
             if (GetProp(window, _marker) != new IntPtr(1)) return false;
             if (DwmGetWindowAttribute(window, 9, out measured, Marshal.SizeOf<Rect>()) != 0
                 && !GetWindowRect(window, out measured)) return false;
-            if (Math.Abs(measured.Left - viewport.Left) <= 1 && Math.Abs(measured.Top - viewport.Top) <= 1
-                && Math.Abs(measured.Right - viewport.Right) <= 1 && Math.Abs(measured.Bottom - viewport.Bottom) <= 1) return true;
+            if (MatchesViewport(measured, viewport)) return true;
             await Task.Delay(16);
         }
         var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };

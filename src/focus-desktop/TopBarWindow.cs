@@ -18,6 +18,8 @@ internal sealed class TopBarWindow : Window
         WindowTransitions.Disable(this);
 #if DESKTOP_ALPHA
         Height = 52;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = Top = 0;
         Background = main.MainLayout.Background;
         Closing += (_, e) => e.Cancel = !IsAppBarReleased;
 #else

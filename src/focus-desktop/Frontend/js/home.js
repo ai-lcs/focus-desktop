@@ -96,7 +96,9 @@
     const end = time(new Date(+now + s.remaining * 1000));
     const next = s.phase > 1 ? '随后专注 ' + s.work :
       '随后休息 ' + ((s.round + 1) % s.cycles ? s.shortBreak : s.longBreak);
-    $('warning').textContent = s.hard && s.phase < 2 ? '专注段内无法暂停、重置或更改时长' :
+    $('warning').textContent = s.hard && s.phase < 2 ?
+      (s.configureOnly ? (s.locked ? '硬性专注至 ' + end + '，结束后可验证退出' :
+        '开始后 ' + s.work + ' 分钟内无法暂停、重置或退出') : '专注段内无法暂停、重置或更改时长') :
       (paused ? '计时已暂停' : '预计 ' + end + ' 结束') + ' · ' + next + ' 分钟';
   }
 

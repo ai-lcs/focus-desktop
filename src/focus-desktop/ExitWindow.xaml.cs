@@ -49,7 +49,13 @@ public partial class ExitWindow : Window
         Resources["AccentBrush"] = SessionStatus.Foreground;
         Resources["BorderBrush"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(53, 85, 104));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        timer.Tick += (_, _) => RefreshSession();
+        timer.Tick += (_, _) =>
+        {
+            if (Owner is MainWindow main && main.CurrentSession.Pomodoro is { BlocksExit: true } work
+                && work.Remaining() == TimeSpan.Zero)
+                work.OnSecond();
+            RefreshSession();
+        };
         Loaded += (_, _) => { RefreshSession(); timer.Start(); };
         Closed += (_, _) => timer.Stop();
 #endif

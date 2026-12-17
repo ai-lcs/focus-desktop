@@ -76,11 +76,7 @@ public partial class MainWindow
 #if DESKTOP_ALPHA
             if (DesktopNavigationDetached && action is "back" or "tab" or "fileList" or "close" or "add" or "settings" or "exit")
             {
-                _softwareWindows?.CancelRequests();
-                _activeSoftware = "";
                 ReturnToFocusDesk();
-                DrawNavigation();
-                OnNavigationChanged();
             }
 #endif
             switch (action)

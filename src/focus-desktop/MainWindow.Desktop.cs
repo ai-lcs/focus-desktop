@@ -70,9 +70,9 @@ public partial class MainWindow
             {
                 if (_closed) return;
                 if (_focus.IsActive) _focus.Recover();
-                PomoControl.SetPreviewMode(true);
+                Session.Pomodoro.RecoverToPreview();
                 ReturnToFocusDesk();
-                var pending = RecoveryService.WasActiveLastTime();
+                var pending = _focus.HasRecoveryResponsibility;
                 label.Text = pending ? "恢复尚未确认，请退出后使用「恢复桌面」。" : $"尚未进入专注。{ex.Message}";
                 banner.Visibility = Visibility.Visible;
                 start.Content = "重新进入";

@@ -415,9 +415,17 @@ public static class RecoveryService
             sessionGeneration, taskbarState);
     }
 
-    internal static int? OriginalTaskbarState() =>
-        DesktopSessionCoordinator.IsHeldByCurrentThread && TryGetRecoverableSession(out _, out _)
-            ? ReadState()?.OriginalTaskbarState : null;
+    internal static bool TryReadOriginalTaskbarState(out int? shellState)
+    {
+        shellState = null;
+        if (!DesktopSessionCoordinator.IsHeldByCurrentThread
+            || !TryGetRecoverableSession(out var session, out _)) return false;
+        if (session == null) return true;
+        var state = ReadState();
+        if (!Matches(state, session)) return false;
+        shellState = state!.OriginalTaskbarState;
+        return shellState is null or (>= 0 and <= 3);
+    }
 
     private static RecoverySessionSnapshot ToSnapshot(SessionState state) =>
         new(state.FocusModeActive, state.SessionGeneration, state.ParentPid, state.ParentStartTicks);

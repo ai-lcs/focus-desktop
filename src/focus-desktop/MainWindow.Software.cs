@@ -1,5 +1,8 @@
 #if INTEGRATION
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Controls;
 using System.Windows.Media;
 using focus_desktop.Services;
@@ -119,10 +122,54 @@ public partial class MainWindow
         _softwareNotice.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private long _switchRequest;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    private async Task<bool> ActivateWorkspaceAsync()
+    {
+        var request = ++_switchRequest;
+        var watch = Stopwatch.StartNew();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || _closed) return false;
+        Activate();
+        if (GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
+
+        // Let the navigation click finish before restoring input to the selected page.
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        for (var i = 0; i <= 12; i++)
+        {
+            if (_closed || request != _switchRequest) return false;
+            var foreground = GetForegroundWindow();
+            var main = foreground == hwnd && WindowState != WindowState.Minimized;
+            if (main || OwnedWindows.OfType<Window>().Any(w => w.IsActive &&
+                new WindowInteropHelper(w).Handle == foreground))
+            {
+                RefreshSoftwareForeground();
+                if (main && IsEnabled && _siteMenu?.IsOpen != true)
+                {
+                    var page = _activeTab == "home" ? _homeView :
+                        NavigationTabs.FirstOrDefault(t => t.Id == _activeTab)?.View;
+                    if (page is { IsDisposed: false, Visible: true, CanFocus: true }) page.Focus();
+                }
+                App.SmokeLog($"switch back: {(main ? "page" : "dialog")} {watch.ElapsedMilliseconds}ms");
+                return true;
+            }
+            if (i < 12) await Task.Delay(25);
+        }
+        RefreshSoftwareForeground();
+        App.SmokeLog($"switch back: foreground unconfirmed {watch.ElapsedMilliseconds}ms");
+        SetSoftwareNotice("未能确认 Focus Desk 已回到前台，请再次点击目标页面。");
+        return false;
+    }
+
     private async Task ActivateSoftwareAsync(string id)
     {
         var entry = _softwareEntries.FirstOrDefault(e => e.Id == id);
         if (_closed || entry == null) return;
+        var request = ++_switchRequest;
+        var watch = Stopwatch.StartNew();
         try
         {
 #if DESKTOP_ALPHA
@@ -148,12 +195,13 @@ public partial class MainWindow
                 && _activeSoftware != id)
                 SetSoftwareNotice($"正在打开 {entry.DisplayName}…  可切回网页或文件，软件会继续启动。");
             var result = await activation;
-            if (!windows.IsCurrentIntent(intent) || result.Superseded) return;
+            if (request != _switchRequest || !windows.IsCurrentIntent(intent) || result.Superseded) return;
+            var status = result.Activated ? "confirmed" : result.LaunchPending ? "pending" : result.Error;
+            App.SmokeLog($"switch out: {status} {watch.ElapsedMilliseconds}ms");
 #if DESKTOP_ALPHA
             if (!_focus.IsActive) return;
             if (!result.Activated && !result.LaunchPending)
             {
-                windows.CancelRequests();
                 ReturnToFocusDesk();
             }
 #endif
@@ -169,6 +217,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             CrashReporter.Write(ex, "software-switch");
+            if (request != _switchRequest) return;
 #if DESKTOP_ALPHA
             if (_closed || !_focus.IsActive) return;
             ReturnToFocusDesk();

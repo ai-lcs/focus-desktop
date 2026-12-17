@@ -266,20 +266,23 @@ internal sealed class AppBarWindowService : IDisposable
         var monitor = MonitorFromWindow(_hwnd, MonitorDefaultToNearest);
         var monitorInfo = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
         if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo)) return false;
+#if DESKTOP_ALPHA
+        // During a DPI decrease the Shell may still report the previous, wider rail.
+        if (_topEdge && _leftBoundary?.Invoke() is int right && right > 0) monitorInfo.Work.Left = right;
+#else
         if (_topEdge && _leftBoundary != null) monitorInfo.Work.Left = Math.Max(monitorInfo.Work.Left, _leftBoundary());
+#endif
 
+#if DESKTOP_ALPHA
+        var layout = DesktopLayout(
+#else
         var layout = CalculateLayout(
+#endif
             new DesktopRect(approved.Left, approved.Top, approved.Right, approved.Bottom),
             new DesktopRect(monitorInfo.Monitor.Left, monitorInfo.Monitor.Top,
                 monitorInfo.Monitor.Right, monitorInfo.Monitor.Bottom),
             new DesktopRect(monitorInfo.Work.Left, monitorInfo.Work.Top,
                 monitorInfo.Work.Right, monitorInfo.Work.Bottom), _fullScreen, _topEdge);
-#if DESKTOP_ALPHA
-        // Shell gives the top bar the entire horizontal edge. The rail begins below it.
-        layout = _topEdge
-            ? layout with { ApprovedBounds = layout.ApprovedBounds with { Left = approved.Left } }
-            : layout with { ApprovedBounds = layout.ApprovedBounds with { Top = approved.Top } };
-#endif
         var bounds = layout.ApprovedBounds;
         if (layout.WorkArea.Width <= 0 || layout.WorkArea.Height <= 0) return false;
         var unchanged = GetWindowRect(_hwnd, out var previous)
@@ -349,26 +352,75 @@ internal sealed class AppBarWindowService : IDisposable
         return SystemParametersInfo(0x002F, 0, ref area, 0);
     }
 
+#if DESKTOP_ALPHA
+    internal static AppBarLayout DesktopLayout(DesktopRect approved, DesktopRect monitor,
+        DesktopRect workArea, bool fullScreen, bool topEdge)
+    {
+        // The hidden taskbar can still reserve a strip along the right or bottom.
+        if (fullScreen)
+        {
+            workArea = workArea with { Right = monitor.Right, Bottom = monitor.Bottom };
+            approved = topEdge
+                ? approved with { Left = monitor.Left, Right = monitor.Right }
+                : approved with { Bottom = monitor.Bottom };
+        }
+        return new AppBarLayout(approved, topEdge
+            ? workArea with { Top = approved.Bottom }
+            : workArea with { Left = approved.Right });
+    }
+
+    internal static bool IsMinimizeCommand(int message, IntPtr command) =>
+        message == 0x0112 && (command.ToInt64() & 0xFFF0) == 0xF020; // WM_SYSCOMMAND / SC_MINIMIZE
+
+    internal static void GuardDesktopWindow(Window window, int message, IntPtr wParam, IntPtr lParam,
+        DesktopRect bounds, ref bool handled)
+    {
+        if (IsMinimizeCommand(message, wParam)) handled = true;
+        else if (message == 0x0005 && wParam == new IntPtr(1)) // WM_SIZE / SIZE_MINIMIZED
+        {
+            window.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (window.IsVisible && window.WindowState == WindowState.Minimized)
+                    window.WindowState = WindowState.Normal;
+            }));
+        }
+        else if (message == WmWindowPosChanging && lParam != IntPtr.Zero)
+        {
+            PinBounds(lParam, bounds);
+        }
+    }
+#endif
+
+    private static void PinBounds(IntPtr lParam, DesktopRect bounds)
+    {
+        var position = Marshal.PtrToStructure<WINDOWPOS>(lParam);
+        if ((position.Flags & SwpNoMove) == 0)
+        {
+            position.X = bounds.Left;
+            position.Y = bounds.Top;
+        }
+        if ((position.Flags & SwpNoSize) == 0)
+        {
+            position.Width = bounds.Width;
+            position.Height = bounds.Height;
+        }
+        Marshal.StructureToPtr(position, lParam, false);
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+#if DESKTOP_ALPHA
+        if (_registered && !_positioning && Layout is { } approved)
+            GuardDesktopWindow(_window, message, wParam, lParam, approved.ApprovedBounds, ref handled);
+#else
         if (_registered && !_positioning && message == WmWindowPosChanging
             && lParam != IntPtr.Zero && Layout is { } approved)
         {
             // Shell work-area notifications can offset normal windows. Keep our
             // registered bars at their approved screen bounds before they move.
-            var position = Marshal.PtrToStructure<WINDOWPOS>(lParam);
-            if ((position.Flags & SwpNoMove) == 0)
-            {
-                position.X = approved.ApprovedBounds.Left;
-                position.Y = approved.ApprovedBounds.Top;
-            }
-            if ((position.Flags & SwpNoSize) == 0)
-            {
-                position.Width = approved.ApprovedBounds.Width;
-                position.Height = approved.ApprovedBounds.Height;
-            }
-            Marshal.StructureToPtr(position, lParam, false);
+            PinBounds(lParam, approved.ApprovedBounds);
         }
+#endif
         if (_registered && (uint)message == _callbackMessage)
         {
             var notification = wParam.ToInt64();
@@ -407,9 +459,15 @@ internal sealed class AppBarWindowService : IDisposable
         }
         else if (_registered && (message == WmSettingChange || message == WmDisplayChange || message == WmDpiChanged))
         {
+#if !DESKTOP_ALPHA
             if (message == WmDpiChanged) RecalculateDesiredWidth();
+#endif
             _window.Dispatcher.BeginInvoke(new Action(() =>
             {
+#if DESKTOP_ALPHA
+                if (!_registered) return;
+                RecalculateDesiredWidth();
+#endif
                 if (_registered && !Reposition()) ReportRegistrationLost("Windows 未能按新的屏幕/DPI 设置定位 Dock。");
             }));
         }

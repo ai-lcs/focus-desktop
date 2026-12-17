@@ -41,9 +41,9 @@ public partial class MainWindow
     private void InitializeHome(AppSettings cfg)
     {
 #if DESKTOP_ALPHA
-        Title = "Focus Desk · 3.0 Alpha";
+        Title = "Focus Desk · 3.0 桌面候选版 · 5D/E";
 #else
-        Title = "Focus Desk · 3.0 集成预览 · 5B/C 无锁";
+        Title = "Focus Desk · 3.0 集成预览 · 5D/E 无锁";
 #endif
         StartupProbe.Prepare(this);
         WebTabService.Blocked += OnBlocked;
