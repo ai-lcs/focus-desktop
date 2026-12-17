@@ -183,15 +183,7 @@ internal sealed class SystemControls : IDisposable
         Host.IsVisibleChanged += (_, _) =>
         {
             _volumePoll.IsEnabled = !_disposed && Host.IsVisible;
-#if INTEGRATION
-            // Enumerating all playback endpoints must not hold up the first layout.
-            if (_volumePoll.IsEnabled)
-                Host.Dispatcher.InvokeAsync(() =>
-                {
-                    if (_volumePoll.IsEnabled && !_audio.IsVisible && !_volumeDragging)
-                        SyncVolume();
-                }, DispatcherPriority.ContextIdle);
-#else
+#if !INTEGRATION
             if (_volumePoll.IsEnabled) SyncVolume();
 #endif
         };
@@ -211,6 +203,15 @@ internal sealed class SystemControls : IDisposable
             if (_brightnessPoll.IsEnabled) _ = ReadBrightnessAsync();
         };
     }
+
+#if INTEGRATION
+    // The dispatcher can be idle while WebView2 is still starting. The audio popup
+    // refreshes on open, so the initial endpoint enumeration can wait for first paint.
+    internal void RefreshLauncher()
+    {
+        if (_volumePoll.IsEnabled && !_audio.IsVisible && !_volumeDragging) SyncVolume();
+    }
+#endif
 
     private void SyncVolume()
     {

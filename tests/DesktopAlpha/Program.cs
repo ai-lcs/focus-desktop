@@ -186,6 +186,8 @@ internal static class AlphaChecks
         await Task.Delay(150);
         var home = (Microsoft.Web.WebView2.WinForms.WebView2)typeof(MainWindow).GetField("_homeView", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(main)!;
         Check(await home.ExecuteScriptAsync("document.getElementById('softwareManager').disabled") == "true", "software settings frozen");
+        Check(await home.ExecuteScriptAsync("document.body.matches('.native.integrated') && document.querySelector('#hard').disabled && document.querySelector('#start').disabled && !document.querySelector('#modes button:enabled')") == "true",
+            "native layout and focus controls guarded in login preparation");
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, hidden)!.GetValue(owner)!;
         typeof(MainWindow).GetMethod("ShowNewTabMenu", hidden)!.Invoke(main, null);

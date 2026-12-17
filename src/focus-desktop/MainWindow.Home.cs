@@ -77,6 +77,13 @@ public partial class MainWindow
         Grid.SetRow(_fileStrip, 1);
         Grid.SetRow(content, 2);
         Grid.SetColumn(content, 1);
+        // The file strip belongs to the reader. Keep the hidden home browser at its
+        // normal size so a reading tab cannot trigger a wallpaper resize and redraw.
+        content.Children.Remove(HomeView);
+        Grid.SetRow(HomeView, 1);
+        Grid.SetRowSpan(HomeView, 2);
+        Grid.SetColumn(HomeView, 1);
+        MainLayout.Children.Add(HomeView);
         // A WPF overlay cannot cover a WebView2 child HWND. Reserve a row for notices.
         MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(BlockedBar, 3);
@@ -153,7 +160,8 @@ public partial class MainWindow
             if (path == "index.html")
             {
                 using var reader = new StreamReader(data);
-                var html = reader.ReadToEnd().Replace("preview/mock.js", "js/home.js")
+                var html = reader.ReadToEnd().Replace("<body class=\"A\">", "<body class=\"A native integrated\">")
+                    .Replace("preview/mock.js", "js/home.js")
                     .Replace("<script src=\"preview/native.js\"></script>", "");
                 data = new MemoryStream(Encoding.UTF8.GetBytes(html));
             }

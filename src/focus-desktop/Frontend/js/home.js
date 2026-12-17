@@ -14,7 +14,6 @@
   }
 
   document.body.inert = true;
-  document.body.classList.add('native', 'integrated');
   const folder = $('first');
   folder.id = 'studyFolder';
   const actions = folder.parentElement;
@@ -77,7 +76,9 @@
     setText('phase', paused ? '已暂停' : s.hard && s.phase < 2 ? '硬性专注' :
       ['准备专注', '专注中', '小憩', '长憩'][s.phase]);
     setText('remaining', fmt(s.remaining));
-    document.querySelector('.arc').setAttribute('stroke-dasharray', 100 * s.remaining / s.duration + ' 100');
+    const arc = document.querySelector('.arc');
+    const dash = 100 * s.remaining / s.duration + ' 100';
+    if (arc.getAttribute('stroke-dasharray') !== dash) arc.setAttribute('stroke-dasharray', dash);
     const cycles = $('cycles');
     const current = ((s.phase > 1 ? s.round - 1 : s.round) % s.cycles) + 1;
     if (cycles.childElementCount !== s.cycles || +cycles.dataset.current !== current) {
@@ -88,14 +89,16 @@
     cycles.title = '已完成 ' + s.round + ' 轮，每 ' + s.cycles + ' 轮长休息';
     $('hard').setAttribute('aria-checked', s.hard);
     $('reset').hidden = !s.phase;
-    $('start').disabled = $('reset').disabled = $('hard').disabled = s.locked;
+    $('reset').disabled = s.locked;
+    $('start').disabled = $('hard').disabled = s.preparing || s.locked;
     $('start').dataset.state = s.running && !s.locked ? 'pause' : '';
     const label = s.locked ? '专注中' : s.running ? '暂停' : s.phase ? '继续' : '开始专注';
-    if (!s.preparing && $('start').textContent !== label)
+    if (s.preparing) setText('start', '等待进入专注桌面');
+    else if ($('start').textContent !== label)
       $('start').innerHTML = icon(s.locked ? 'lock' : s.running ? 'pause' : 'play') + label;
     for (const b of $('modes').children) {
       b.classList.toggle('chosen', +b.dataset.min === s.work);
-      b.disabled = s.running || s.locked;
+      b.disabled = s.preparing || s.running || s.locked;
     }
     const end = time(new Date(+now + s.remaining * 1000));
     const next = s.phase > 1 ? '随后专注 ' + s.work :
@@ -226,11 +229,6 @@
     state = s;
     setText('quote', s.quote);
     renderTimers(s);
-    if (s.preparing) {
-      $('start').disabled = $('hard').disabled = true;
-      $('start').textContent = '等待进入专注桌面';
-      for (const b of $('modes').children) b.disabled = true;
-    }
     if (first && s.configureOnly) {
       software.disabled = true;
       software.title = '退出后请用「Focus Desk 3.0 设置」调整软件和网站';

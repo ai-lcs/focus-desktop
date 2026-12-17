@@ -242,7 +242,7 @@ public partial class App : System.Windows.Application
                 }
                 settings = saved;
             }
-            if (!settings.CanStartDesktop())
+            if (needsSetup && !settings.CanStartDesktop())
                 throw new InvalidDataException("请在设置中检查退出短语、学习文件夹和网站。");
             var web = new WebTabService();
             web.BeginEnvironmentCreation();

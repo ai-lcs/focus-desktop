@@ -42,12 +42,21 @@ public partial class MainWindow
             Background = new SolidColorBrush(Color.FromRgb(14, 54, 72)), Child = panel,
             Visibility = automatic ? Visibility.Collapsed : Visibility.Visible
         };
-        Grid.SetRow(banner, MainLayout.RowDefinitions.Count);
-        Grid.SetColumnSpan(banner, 2);
-        MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        MainLayout.Children.Add(banner);
         start.Click += async (_, _) => await EnterAsync();
         if (automatic) await EnterAsync();
+        else ShowBanner();
+
+        void ShowBanner()
+        {
+            if (banner.Parent == null)
+            {
+                Grid.SetRow(banner, MainLayout.RowDefinitions.Count);
+                Grid.SetColumnSpan(banner, 2);
+                MainLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                MainLayout.Children.Add(banner);
+            }
+            banner.Visibility = Visibility.Visible;
+        }
 
         async Task EnterAsync()
         {
@@ -75,7 +84,7 @@ public partial class MainWindow
                 ReturnToFocusDesk();
                 var pending = _focus.HasRecoveryResponsibility;
                 label.Text = pending ? "桌面还在恢复，请退出 Focus Desk 以完成自动恢复。" : $"尚未进入专注。{ex.Message}";
-                banner.Visibility = Visibility.Visible;
+                ShowBanner();
                 start.Content = "重新进入";
                 start.IsEnabled = !pending;
                 SyncHome();

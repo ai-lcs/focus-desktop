@@ -142,7 +142,11 @@ public sealed class WebTabService : IDisposable
             if (info.Creation != creation) return;
             view = new WebView
             {
+#if INTEGRATION
+                Size = host.ClientSize,
+#else
                 Dock = DockStyle.Fill,
+#endif
                 // 加载期间底色=主题深灰（默认白会在暗色站点上闪白屏——录屏确认的白屏就是它）
                 DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x23, 0x26, 0x2C),
                 // 控件初始化前的 WinForms 底色也压成深灰：CoreWebView2 就绪前控件画的是
@@ -431,6 +435,13 @@ public sealed class WebTabService : IDisposable
         _active = target;
         if (target?.View != null)
         {
+#if INTEGRATION
+            // WPF has not arranged the incoming file strip yet. Fitting now would
+            // resize the target to the outgoing page's height and back again.
+            if (target.View.Size != target.View.Parent?.ClientSize)
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(FitActiveView,
+                    System.Windows.Threading.DispatcherPriority.Loaded);
+#endif
             if (!target.View.Visible)
             {
                 try { target.View.CoreWebView2.Resume(); } catch { }
@@ -441,6 +452,15 @@ public sealed class WebTabService : IDisposable
         // else：目标为首页/文件（非网页）——一律不动 WebView 可见性（见上①）
         Switched?.Invoke(target != null && target.View == null); // 仅创建期=true
     }
+
+#if INTEGRATION
+    // Keep background web surfaces alive without resizing all of them when the file strip opens.
+    internal void FitActiveView()
+    {
+        if (_active?.View is { IsDisposed: false, Parent: { } host } view && !host.ClientSize.IsEmpty)
+            view.Size = host.ClientSize;
+    }
+#endif
 
     public void Dispose()
     {

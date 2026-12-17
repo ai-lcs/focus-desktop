@@ -276,14 +276,21 @@ static class SoftwareChecks
             }
             int foreground = 0, returns = 0, complete = 0;
             Console.WriteLine("Preview fixture: production workspace activation with cooperative return permission, simulated button clicks.");
-            string[] destinations = ["qa1", "home", "files", "qa2"];
+            string[] destinations = ["qa1", "home", "files", "qa2", "files", "home", "qa1", "qa2"];
             var reading = web.Tabs.Single(t => t.Id.StartsWith("pdf-"));
+            var strip = (ScrollViewer)Read("_fileStrip")!;
+            int rebuilds = 0, backgroundResizes = 0, homeResizes = 0, readerResizes = 0;
+            reading.View!.SizeChanged += (_, _) => readerResizes++;
+            home.SizeChanged += (_, _) => homeResizes++;
+            var background = web.Tabs.Single(t => t.Id == "qa3").View!;
+            background.SizeChanged += (_, _) => backgroundResizes++;
             var watch = Stopwatch.StartNew();
-            int attempts = quick ? 4 : 100;
+            int attempts = quick ? destinations.Length : 100;
             for (int i = 0; i < attempts; i++)
             {
                 var entry = samples[i % 2];
                 var startedHere = await ActivatePreview() && GetForegroundWindow() == parentWindow && Active() == "";
+                var previousStrip = strip.Content;
                 var timing = Stopwatch.StartNew();
                 await (Task)Call("ActivateSoftwareAsync", entry.Id)!;
                 var expected = i % 2 == 0 ? hwnd : hwndB;
@@ -294,17 +301,33 @@ static class SoftwareChecks
                 var reached = actual == expected && !IsIconic(expected) && selected && notice == "";
                 if (reached) foreground++;
                 else if (notice != "" && !notice.Contains("Windows")) throw new Exception("Switch failed " + notice);
+                if (previousStrip != strip.Content) rebuilds++;
                 var id = destinations[i % destinations.Length];
                 timing.Restart();
                 var returning = ActivatePreview();
+                var activationMs = timing.ElapsedMilliseconds;
                 Click(w, "tab_" + id);
+                var selectedMs = timing.ElapsedMilliseconds;
                 var returned = await returning;
+                var focusedMs = timing.ElapsedMilliseconds;
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 returned &= GetForegroundWindow() == parentWindow && Active() == "";
                 if (returned) returns++;
                 if (startedHere && reached && returned) complete++;
-                Console.WriteLine($"Round {i + 1}: start={startedHere}, expected={expected}, actual={actual}, selected={selected}, app={reached}, back={returned}, outMs={outbound}, backMs={timing.ElapsedMilliseconds}, tab={id}, notice={notice}");
+                var dispatchMs = timing.ElapsedMilliseconds;
                 var destination = id == "files" ? reading.Id : id;
+                var view = id == "home" ? home : web.Tabs.Single(t => t.Id == destination).View!;
+                var script = id switch
+                {
+                    "home" => "(()=>{const b=document.getElementById('playFree');b.focus();return document.activeElement===b})()",
+                    "files" => "(()=>{const y=scrollY;scrollBy(0,-8);const ok=scrollY<y;scrollTo(0,y);return ok})()",
+                    _ => "(()=>{const t=document.getElementById('draft'),v=t.value;t.focus();t.value+='测';const ok=t.value===v+'测';t.value=v;return ok})()"
+                };
+                if (id != "home" && view.Size != view.Parent!.ClientSize)
+                    throw new Exception("Active view did not fit " + id);
+                if (!view.Visible || await view.CoreWebView2.ExecuteScriptAsync(script) != "true")
+                    throw new Exception("No DOM response on " + id);
+                Console.WriteLine($"Round {i + 1}: start={startedHere}, selected={selected}, app={reached}, back={returned}, outMs={outbound}, activateMs={activationMs}, selectedMs={selectedMs}, focusedMs={focusedMs}, dispatchMs={dispatchMs}, domMs={timing.ElapsedMilliseconds}, tab={id}, notice={notice}");
                 if (id == "files")
                     Check(await reading.View!.CoreWebView2.ExecuteScriptAsync("window.scrollY>400") == "true",
                         "return to current reading tab kept scroll position");
@@ -314,6 +337,8 @@ static class SoftwareChecks
             }
             Console.WriteLine($"{attempts} attempts in {watch.ElapsedMilliseconds}ms, measured foreground app={foreground}, preview={returns}");
             Console.WriteLine($"Confirmed round trips {complete}/{attempts}");
+            Console.WriteLine($"File strip rebuilds on switch out: {rebuilds}, background resizes: {backgroundResizes}, home resizes: {homeResizes}, reader resizes: {readerResizes}");
+            Check(rebuilds == 0 && backgroundResizes == 0 && homeResizes == 0, "inactive file strip and background pages kept layout");
             if (complete != attempts)
             {
                 Console.WriteLine("INCOMPLETE Not all foreground transitions and selections were confirmed.");

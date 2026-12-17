@@ -26,6 +26,7 @@ public partial class MainWindow
     };
     private readonly Dictionary<string, SiteCatalog.SiteDef> _siteTabs = new();
     private string _readingTab = "files";
+    private (string Selected, List<Tab> Tabs)? _fileStripState;
     private readonly TextBlock _opening = new()
     {
         FontSize = 16, Foreground = Brushes.White, MaxWidth = 480,
@@ -97,7 +98,8 @@ public partial class MainWindow
 
     private void RegisterNavigationSites()
     {
-        _hostPanel!.ControlAdded += (_, e) =>
+        _hostPanel!.ClientSizeChanged += (_, _) => _web!.FitActiveView();
+        _hostPanel.ControlAdded += (_, e) =>
         {
             if (e.Control is Microsoft.Web.WebView2.WinForms.WebView2 view)
                 view.KeyDown += NavigationWebKeyDown;
@@ -146,15 +148,22 @@ public partial class MainWindow
         if (active != "files" || files.Count == 0)
         {
             _fileStrip.Visibility = Visibility.Collapsed;
-            _fileStrip.Content = null;
+            if (files.Count == 0)
+            {
+                _fileStripState = null;
+                _fileStrip.Content = null;
+            }
             return;
         }
+        _fileStrip.Visibility = Visibility.Visible;
+        // Software foreground changes do not affect the reading tabs.
+        if (_fileStripState is { } previous && previous.Selected == _activeTab && files.SequenceEqual(previous.Tabs)) return;
+        _fileStripState = (_activeTab, files);
         var row = new WrapPanel();
         row.Children.Add(_bars.FileButton("files", "文件列表", _activeTab == "files"));
         foreach (var file in files)
             row.Children.Add(_bars.FileButton(file.Id, file.Title, file.Id == _activeTab));
         _fileStrip.Content = row;
-        _fileStrip.Visibility = Visibility.Visible;
         int index = files.FindIndex(t => t.Id == _activeTab) + 1;
         ((FrameworkElement)row.Children[index]).Loaded += (sender, _) => ((FrameworkElement)sender).BringIntoView();
     }
@@ -306,7 +315,7 @@ public partial class MainWindow
         HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Hidden;
         FilesView.Visibility = id == "files" ? Visibility.Visible : Visibility.Collapsed;
         if (tab != null) DisplayTab(tab);
-        WebHost.Visibility = tab != null ? Visibility.Visible : Visibility.Collapsed;
+        WebHost.Visibility = tab != null ? Visibility.Visible : Visibility.Hidden;
         _web?.Activate(tab?.Id);
         DrawNavigation();
         OnNavigationChanged();

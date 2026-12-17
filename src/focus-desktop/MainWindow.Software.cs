@@ -26,6 +26,7 @@ public partial class MainWindow
     private void LoadNavigationIcons()
     {
         if (_closed) return;
+        _systemControls.RefreshLauncher();
         _bars.SetAppIcons(_softwareEntries);
         foreach (var (id, site) in _siteTabs) _bars.LoadSiteIcon(id, site.Url);
         DrawNavigation();
