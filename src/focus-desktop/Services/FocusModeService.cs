@@ -154,7 +154,7 @@ public sealed class FocusModeService
         if (!IsActive && !_entering && _dock == null) return;
 #if FULL_DESKTOP
         if (_desktopTouched && _mainWindow != null) WindowTransitions.SetVisible(_mainWindow, false);
-        Recover();
+        Recover(normalExit: IsActive);
 #else
         if (_mainWindow != null) WindowTransitions.SetVisible(_mainWindow, false);
         IsActive = false;
@@ -169,18 +169,20 @@ public sealed class FocusModeService
 #endif
     }
 
-    public void Recover()
+    public void Recover() => Recover(normalExit: false);
+
+    private void Recover(bool normalExit)
     {
 #if FULL_DESKTOP
         _entryCancelled = true;
-        try { RecoverDesktop(); }
+        try { RecoverDesktop(normalExit); }
         finally { _mainWindow?.CurrentSession.Pomodoro.RecoverToPreview(); }
 #else
         RecoverDesktop();
 #endif
     }
 
-    private void RecoverDesktop()
+    private void RecoverDesktop(bool normalExit = false)
     {
         IsActive = false;
         try { _keyboard.Uninstall(); } catch { }
@@ -205,7 +207,7 @@ public sealed class FocusModeService
         try
         {
             CompleteRecovery(taskbarRestored && recoveryConfirmed, dockReleased, session,
-                "focus-recovery-uncertain");
+                "focus-recovery-uncertain", normalExit);
         }
         catch { }
     }
@@ -268,10 +270,10 @@ public sealed class FocusModeService
     }
 
     private void CompleteRecovery(bool taskbarRestored, bool dockReleased,
-        RecoverySessionSnapshot? session, string source)
+        RecoverySessionSnapshot? session, string source, bool normalExit = false)
     {
         if (!_keyboard.IsInstalled && CanMarkRecoveryClean(taskbarRestored, dockReleased)
-            && RecoveryService.TryMarkCleanIfCurrent(session))
+            && RecoveryService.TryMarkCleanIfCurrent(session, confirmNextEntry: !normalExit))
         {
 #if FULL_DESKTOP
             _desktopTouched = false;

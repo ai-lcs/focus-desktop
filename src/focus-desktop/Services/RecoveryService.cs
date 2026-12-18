@@ -25,7 +25,10 @@ public static class RecoveryService
         [property: JsonPropertyName("work_bottom")] int? WorkBottom = null,
         [property: JsonPropertyName("session_generation")] string? SessionGeneration = null,
         [property: JsonPropertyName("original_taskbar_state")] int? OriginalTaskbarState = null,
-        [property: JsonPropertyName("desktop_change_started")] bool? DesktopChangeStarted = null);
+        [property: JsonPropertyName("desktop_change_started")] bool? DesktopChangeStarted = null,
+        [property: JsonPropertyName("confirm_next_entry")] bool ConfirmNextEntry = false);
+
+    internal static bool RequiresEntryConfirmation => ReadState()?.ConfirmNextEntry == true;
 
     internal static RecoverySessionSnapshot? ReadSessionSnapshot() =>
         ReadState() is { } state ? ToSnapshot(state) : null;
@@ -217,7 +220,10 @@ public static class RecoveryService
     }
 
     /// <summary>Conditionally clears only the active marker whose identity was just confirmed.</summary>
-    public static bool TryMarkCleanIfCurrent(RecoverySessionSnapshot? expectedSession)
+    public static bool TryMarkCleanIfCurrent(RecoverySessionSnapshot? expectedSession) =>
+        TryMarkCleanIfCurrent(expectedSession, confirmNextEntry: true);
+
+    internal static bool TryMarkCleanIfCurrent(RecoverySessionSnapshot? expectedSession, bool confirmNextEntry)
     {
         if (!DesktopSessionCoordinator.IsHeldByCurrentThread) return false;
         if (expectedSession == null) return !WasActiveLastTime();
@@ -226,7 +232,7 @@ public static class RecoveryService
         if (!Matches(current, expectedSession)) return false;
 
         return TryReplaceCurrent(current!, CreateState(false, appBarExpected: false,
-            sessionGeneration: current!.SessionGeneration));
+            sessionGeneration: current!.SessionGeneration) with { ConfirmNextEntry = confirmNextEntry });
     }
 
     private static bool TryReplaceCurrent(SessionState expected, SessionState next)
@@ -345,6 +351,7 @@ public static class RecoveryService
         if (!CanConfirmAppBarReleased(parentExited, hwndDestroyed, workAreaMatches))
         {
             reason = $"AppBar 尚未确认释放：父进程已退出={parentExited}，原窗口已销毁={hwndDestroyed}，工作区已还原={workAreaMatches}";
+            if (hwndDestroyed) reason += "。" + AppBarWindowService.WorkAreaMismatch(monitorSnapshot);
             return false;
         }
 
@@ -405,6 +412,7 @@ public static class RecoveryService
         if (!CanConfirmOwnedAppBarReleased(true, hwndDestroyed, workAreaMatches))
         {
             reason = $"AppBar 尚未确认释放：原窗口已销毁={hwndDestroyed}，工作区已还原={workAreaMatches}";
+            if (hwndDestroyed) reason += "。" + AppBarWindowService.WorkAreaMismatch(monitorSnapshot);
             return false;
         }
 

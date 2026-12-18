@@ -476,6 +476,12 @@ public partial class SetupWizard : Window
             return;
         }
 #if FULL_DESKTOP
+        var address = new Uri(entry.Url!);
+        if ((address.Query.Length != 0 || address.Fragment.Length != 0)
+            && System.Windows.MessageBox.Show(this,
+                $"将保存以下完整网址，链接参数也会写入本机配置。请勿保存含有登录凭据或一次性验证码的链接。\n\n{entry.Url}\n\n确认保存吗？",
+                "确认网站地址", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
         SaveDesktopSite(entry);
 #else
         _draft.Sites ??= new List<SiteCatalog.SiteEntry>();

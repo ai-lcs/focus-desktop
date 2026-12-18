@@ -17,6 +17,10 @@ internal static class RecoveryChecks
         }
 
         var marker = Paths.SessionStateFile;
+        Check(WatchdogService.CountMissedPulses(14, false, 2000) == 15
+            && WatchdogService.CountMissedPulses(14, true, 2000) == 0
+            && WatchdogService.CountMissedPulses(14, false, 60000) == 0,
+            "UI stall counter resets on heartbeat or long sleep");
         foreach (var invalid in new[] { "{}", "null", """{"focus_mode_active":"false"}""", "{" })
         {
             File.WriteAllText(marker, invalid);
@@ -58,6 +62,10 @@ internal static class RecoveryChecks
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Check(false, "clean marker write threw on a transient sharing conflict"); }
             release.Wait();
+            Check(RecoveryService.RequiresEntryConfirmation, "repaired session waits for explicit entry");
+            File.WriteAllText(marker, State(true));
+            Check(RecoveryService.TryMarkCleanIfCurrent(session, confirmNextEntry: false)
+                && !RecoveryService.RequiresEntryConfirmation, "normal exit permits configured auto-entry");
         }
         if (failures != 0) return 1;
 
@@ -69,6 +77,7 @@ internal static class RecoveryChecks
             using var ownerReady = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.Ready.test-" + id);
             using var finish = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.TestFinish.test-" + id);
             using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.Ready." + id);
+            using var pulse = new EventWaitHandle(false, EventResetMode.AutoReset, "FocusDesk.Pulse." + id);
             using var owner = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--watchdog 0 0 test-{id}")
                 { UseShellExecute = false, CreateNoWindow = true })!;
             if (!ownerReady.WaitOne(5000)) return 2;
@@ -93,7 +102,7 @@ internal static class RecoveryChecks
             if (!watchdog.WaitForExit(16000)) return 2;
             Check(watchdog.ExitCode == 0 && (replaceOwner
                 ? File.ReadAllText(marker) == State(false)
-                : !RecoveryService.WasActiveLastTime()), replaceOwner
+                : !RecoveryService.WasActiveLastTime() && RecoveryService.RequiresEntryConfirmation), replaceOwner
                 ? "stale watchdog leaves replacement session intact"
                 : "watchdog automatically finishes after profile unlock");
         }

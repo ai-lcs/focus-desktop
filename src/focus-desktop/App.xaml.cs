@@ -250,8 +250,17 @@ public partial class App : System.Windows.Application
             MainWindow = main;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             main.ConfigureDock(settings, true);
+            var automatic = !interrupted && !needsSetup && !RecoveryService.RequiresEntryConfirmation
+                && FirstRunSetup.IsSetupComplete();
+            if (automatic)
+            {
+                // A maximized window follows every intermediate Shell work-area change.
+                main.WindowState = WindowState.Normal;
+                main.Width = SystemParameters.PrimaryScreenWidth;
+                main.Height = SystemParameters.PrimaryScreenHeight;
+            }
             main.Show();
-            await main.PrepareDesktopAsync(!interrupted && !needsSetup && FirstRunSetup.IsSetupComplete());
+            await main.PrepareDesktopAsync(automatic);
         }
         catch (Exception ex)
         {

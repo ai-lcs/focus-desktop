@@ -28,11 +28,24 @@ public static class WatchdogService
     private static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr securityAttributes);
 
 #if FULL_DESKTOP
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+
+    private static EventWaitHandle? _heartbeat;
+    private static System.Windows.Threading.DispatcherTimer? _pulse;
+
+    internal static int CountMissedPulses(int missed, bool received, long intervalMs) =>
+        received || intervalMs > 5000 ? 0 : missed + 1;
+
     internal static bool IsRunning => _watchdog is { HasExited: false };
 
     internal static async Task LaunchConfirmedAsync(string generation, Action unexpectedExit)
     {
         using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "FocusDesk.Ready." + generation);
+        _heartbeat = new EventWaitHandle(false, EventResetMode.AutoReset, "FocusDesk.Pulse." + generation);
+        _pulse = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _pulse.Tick += (_, _) => _heartbeat?.Set();
+        _pulse.Start();
         Launch(generation);
         if (!IsRunning || !await Task.Run(() => ready.WaitOne(TimeSpan.FromSeconds(8))) || !IsRunning)
             throw new InvalidOperationException("恢复进程未能启动，已取消进入专注。");
@@ -76,6 +89,12 @@ public static class WatchdogService
 
     public static void Stop()
     {
+#if FULL_DESKTOP
+        _pulse?.Stop();
+        _pulse = null;
+        _heartbeat?.Dispose();
+        _heartbeat = null;
+#endif
         var watchdog = _watchdog;
         _watchdog = null;
         try
@@ -134,7 +153,11 @@ public static class WatchdogService
             if (!RecoveryService.MatchesWatchdogParent(expectedGeneration, parentPid, expectedStartTicks)
                 || !EventWaitHandle.TryOpenExisting("FocusDesk.Ready." + expectedGeneration, out var ready))
                 return 1;
+            using var pulse = EventWaitHandle.OpenExisting("FocusDesk.Pulse." + expectedGeneration);
             using (ready) ready.Set();
+            var missed = 0;
+            Task warning = Task.CompletedTask;
+            var lastCheck = Environment.TickCount64;
 #endif
             // The process handle signals immediately on exit, even between polling ticks.
             try
@@ -143,7 +166,22 @@ public static class WatchdogService
                 if (parent.StartTime.ToUniversalTime().Ticks == expectedStartTicks)
                 {
                     while (!parent.WaitForExit(2000))
+                    {
                         if (!RecoveryService.WasActiveLastTime()) return 0;
+#if FULL_DESKTOP
+                        var now = Environment.TickCount64;
+                        missed = CountMissedPulses(missed, pulse.WaitOne(0), now - lastCheck);
+                        lastCheck = now;
+                        // Keep monitoring process exit while the independent warning is open.
+                        if (missed == 15 && warning.IsCompleted && RecoveryService.MatchesWatchdogParent(expectedGeneration, parentPid, expectedStartTicks))
+                        {
+                            CrashReporter.Write(new TimeoutException("主界面连续约 30 秒未响应。"), "watchdog-ui-stall");
+                            warning = Task.Run(() => MessageBoxW(IntPtr.Zero,
+                                "Focus Desk 已约 30 秒未响应。可先等待，若持续卡死，请按 Ctrl+Alt+Delete 打开任务管理器，结束 focus-desktop.exe。守护进程会尝试恢复桌面。请保留守护进程。",
+                                "Focus Desk 恢复提示", 0x40000 | 0x30)); // MB_TOPMOST | MB_ICONWARNING
+                        }
+#endif
+                    }
                 }
             }
             catch (ArgumentException) { } // Parent already exited.

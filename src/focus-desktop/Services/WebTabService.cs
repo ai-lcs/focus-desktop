@@ -25,7 +25,7 @@ public sealed class WebTabService : IDisposable
     private readonly string _profileDir;
 
 #if INTEGRATION
-    internal enum FirstLoad { Loading, Ready, Failed }
+    internal enum FirstLoad { Loading, Slow, Ready, Failed }
 #endif
 
     /// <summary>Tab 元数据（懒加载：View 可能为 null 直到 EnsureTabAsync）。</summary>
@@ -37,7 +37,11 @@ public sealed class WebTabService : IDisposable
         public WebView? View { get; internal set; }
         internal WebView? PendingView;
         internal TaskCompletionSource<TabInfo>? Creation;
+        internal string? ResumeUrl;
+        internal string? OpenAddress;
+        internal bool ReturnedToEntry;
 #if INTEGRATION
+        internal ulong? FirstNavigation;
         internal FirstLoad ContentState;
 #endif
     }
@@ -191,6 +195,7 @@ public sealed class WebTabService : IDisposable
             cfg.LoginDomains = effectiveLoginDomains;
 #endif
             WirePolicy(view, cfg);
+            TrackResumeAddress(info, view, cfg);
             WireTextPreview(view, cfg, env);
             WireTitleSync(info, view);
             view.CoreWebView2.ProcessFailed += async (_, e) =>
@@ -199,8 +204,9 @@ public sealed class WebTabService : IDisposable
                 catch (Exception ex) { CrashReporter.Write(ex, "tab-process-failed"); }
             };
 
-            if (!string.IsNullOrEmpty(info.InitialUrl))
-                view.CoreWebView2.Navigate(info.InitialUrl);
+            var address = info.OpenAddress = ResumeAddress(info, cfg);
+            if (!string.IsNullOrEmpty(address))
+                view.CoreWebView2.Navigate(address);
             if (info.PendingView != view) return;
             info.View = view;
 #if INTEGRATION
@@ -222,6 +228,62 @@ public sealed class WebTabService : IDisposable
                 if (info.View == null) Release(view);
             }
         }
+    }
+
+    private static string ResumeAddress(TabInfo info, AppSettings cfg)
+    {
+        if (info.ResumeUrl != null && CanResume(info.InitialUrl, info.ResumeUrl, cfg))
+            return info.ResumeUrl;
+        if (info.ResumeUrl != null) info.ReturnedToEntry = true;
+        return info.InitialUrl;
+    }
+
+    internal static bool CanResume(string initial, string source, AppSettings cfg)
+    {
+        if (!Uri.TryCreate(initial, UriKind.Absolute, out var start)
+            || !Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            || uri.Scheme != start.Scheme || uri.Authority != start.Authority
+            || uri.UserInfo.Length != 0 || !UrlFilter.IsAllowed(uri, cfg)) return false;
+        if (uri.IsFile) return File.Exists(uri.LocalPath);
+        if (cfg.LoginDomains.Any(d => uri.Host == d || uri.Host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var path = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant();
+        return !new[] { "login", "logout", "signin", "sign-in", "auth", "callback", "token", "reset", "verify", "magic-link", "sso", "activate" }
+            .Any(path.Contains) && uri.Query.Length == 0 && uri.Fragment.Length == 0;
+    }
+
+    private static void TrackResumeAddress(TabInfo info, WebView view, AppSettings cfg)
+    {
+        var core = view.CoreWebView2;
+        ulong current = 0;
+        string? pending = null;
+        bool isGet = false;
+        core.AddWebResourceRequestedFilter("http://*", CoreWebView2WebResourceContext.Document);
+        core.AddWebResourceRequestedFilter("https://*", CoreWebView2WebResourceContext.Document);
+        core.NavigationStarting += (_, e) =>
+        {
+            if (e.Cancel) return;
+            current = e.NavigationId;
+            pending = e.IsRedirected ? null : e.Uri;
+            isGet = false;
+        };
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (e.ResourceContext == CoreWebView2WebResourceContext.Document && e.Request.Uri == pending)
+            {
+                isGet = e.Request.Method == "GET";
+                pending = null;
+            }
+        };
+        core.NavigationCompleted += (_, e) =>
+        {
+            if (info.View != view || !e.IsSuccess || e.NavigationId != current || e.HttpStatusCode >= 400) return;
+            var source = core.Source;
+            var safe = (isGet || source.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                && CanResume(info.InitialUrl, source, cfg);
+            info.ResumeUrl = safe ? source : null;
+            info.ReturnedToEntry = !safe && source != info.InitialUrl;
+        };
     }
 
     private static void Release(WebView? view)
@@ -320,22 +382,36 @@ public sealed class WebTabService : IDisposable
     private static void WireTextPreview(WebView view, AppSettings cfg, CoreWebView2Environment env)
     {
         var core = view.CoreWebView2;
+        CancellationTokenSource? preview = null;
+        view.Disposed += (_, _) => preview?.Cancel();
+        core.NavigationStarting += (_, e) => { if (!e.Cancel) preview?.Cancel(); };
         core.AddWebResourceRequestedFilter("file://*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += async (_, e) =>
         {
             if (!IsLocalText(e.Request.Uri)) return;
             var uri = new Uri(e.Request.Uri);
             using var deferral = e.GetDeferral();
-            string html;
-            try { html = await Task.Run(() => TextPreview.Render(uri.LocalPath, cfg.StudyFolder, uri.Query == "?full=1")); }
-            catch (Exception ex) { html = TextPreview.Error(ex); }
+            preview?.Cancel();
+            using var request = preview = new CancellationTokenSource();
+            var token = request.Token;
             try
             {
-                if (view.IsDisposed) return;
+                var bytes = await Task.Run(() =>
+                {
+                    string html;
+                    try { html = TextPreview.Render(uri.LocalPath, cfg.StudyFolder, uri.Query == "?full=1", token); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { html = TextPreview.Error(ex); }
+                    token.ThrowIfCancellationRequested();
+                    return System.Text.Encoding.UTF8.GetBytes(html);
+                }, token);
+                if (view.IsDisposed || token.IsCancellationRequested) return;
                 e.Response = env.CreateWebResourceResponse(
-                    new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+                    new MemoryStream(bytes), 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { CrashReporter.Write(ex, "text-preview-response"); }
+            finally { if (preview == request) preview = null; }
         };
     }
 

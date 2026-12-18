@@ -196,6 +196,10 @@ public static class UrlSelfTest
         CheckBool("ParseCustomInput: 单标签主机拒绝", SiteCatalog.ParseCustomInput("https://com", null, g3) == null, true);
         CheckBool("ParseCustomInput: IP 字面量拒绝", SiteCatalog.ParseCustomInput("http://192.168.1.1/", null, g3) == null, true);
         var g3c = new AppSettings();
+        const string course = "https://school.example.org/view/?course=42#unit3";
+        CheckBool("完整保留课程网址", SiteCatalog.ParseCustomInput(course, "课程", g3c)?.Url == course, true);
+        CheckBool("空草稿不套用默认预设", SiteCatalog.ParseCustomInput("https://chatgpt.com/g/example",
+            "课程", new AppSettings { Sites = [] }) != null, true);
         CheckBool("ParseCustomInput: 撞 preset 白名单子域 → null",
             SiteCatalog.ParseCustomInput("https://sub.bilibili.com", null, g3c) == null, true);
         CheckBool("ParseCustomInput: 撞登录域 → null",
@@ -203,7 +207,7 @@ public static class UrlSelfTest
         if (notion != null)
         {
             // 先把 notion.so 加进 cfg.Sites（ParseCustomInput 不会自动 Add，调用方负责）
-            g3.Sites!.Add(notion);
+            (g3.Sites ??= []).Add(notion);
             CheckBool("ParseCustomInput: URL 重复 → null",
                 SiteCatalog.ParseCustomInput("https://notion.so", "Notion 2", g3) == null, true);
             // 联动：Sites → ComputeEffectiveDomains → UrlFilter

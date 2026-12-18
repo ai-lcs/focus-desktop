@@ -58,10 +58,11 @@ public partial class MainWindow
         _retryTab.Click += (_, _) =>
         {
             var tab = NavigationTabs.FirstOrDefault(t => t.Id == _activeTab);
-            if (tab?.ContentState != FirstLoad.Failed || tab.View == null) return;
+            if (tab?.ContentState is not (FirstLoad.Failed or FirstLoad.Slow) || tab.View == null) return;
+            tab.FirstNavigation = null;
             tab.ContentState = FirstLoad.Loading;
             DisplayTab(tab);
-            tab.View.CoreWebView2.Navigate(tab.InitialUrl);
+            tab.View.CoreWebView2.Navigate(tab.OpenAddress ?? tab.InitialUrl);
         };
         WebHost.Children.Insert(0, new StackPanel
         {
@@ -275,16 +276,28 @@ public partial class MainWindow
         var core = view.CoreWebView2;
         tab.ContentState = FirstLoad.Loading;
         if (_activeTab == tab.Id) DisplayTab(tab);
-        ulong navigation = 0;
+        tab.FirstNavigation = null;
         bool errorPage = false;
-        core.NavigationStarting += (_, e) => { navigation = e.NavigationId; errorPage = false; };
-        core.ContentLoading += (_, e) => { if (e.NavigationId == navigation) errorPage = e.IsErrorPage; };
+        core.NavigationStarting += async (_, e) =>
+        {
+            if (tab.View != view || tab.ContentState is not (FirstLoad.Loading or FirstLoad.Slow)) return;
+            errorPage = false;
+            var id = e.NavigationId;
+            if (tab.FirstNavigation == id) return;
+            tab.FirstNavigation = id;
+            await Task.Delay(TimeSpan.FromSeconds(12));
+            if (_closed || tab.View != view || tab.FirstNavigation != id || tab.ContentState != FirstLoad.Loading) return;
+            tab.ContentState = FirstLoad.Slow;
+            if (tab.Id == _activeTab) DisplayTab(tab);
+        };
+        core.ContentLoading += (_, e) => { if (e.NavigationId == tab.FirstNavigation) errorPage = e.IsErrorPage; };
         core.DOMContentLoaded += (_, e) => Finish(e.NavigationId, !errorPage);
         core.NavigationCompleted += (_, e) => Finish(e.NavigationId, e.IsSuccess);
 
         void Finish(ulong id, bool success)
         {
-            if (_closed || tab.View != view || tab.ContentState != FirstLoad.Loading || id != navigation) return;
+            if (_closed || tab.View != view || tab.ContentState is not (FirstLoad.Loading or FirstLoad.Slow)
+                || id != tab.FirstNavigation) return;
             tab.ContentState = success ? FirstLoad.Ready : FirstLoad.Failed;
             if (tab.Id == _activeTab) DisplayTab(tab);
         }
@@ -296,10 +309,13 @@ public partial class MainWindow
         WfHost.Visibility = ready ? Visibility.Visible : Visibility.Hidden;
         _opening.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         bool failed = tab.View != null && tab.ContentState == FirstLoad.Failed;
-        _retryTab.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        bool slow = tab.View != null && tab.ContentState == FirstLoad.Slow;
+        _retryTab.Visibility = failed || slow ? Visibility.Visible : Visibility.Collapsed;
         if (ready) return;
         _opening.Text = failed
             ? $"无法打开「{tab.Title}」\n" + (IsFile(tab) ? "请检查文件是否仍在学习目录中。" : "请检查网络连接或稍后重试。")
+            : slow ? $"「{tab.Title}」加载较慢，可以继续等待或重新打开。"
+            : tab.ReturnedToEntry ? "无法恢复原页面，正在重新打开入口…"
             : $"正在打开「{tab.Title}」…";
     }
 

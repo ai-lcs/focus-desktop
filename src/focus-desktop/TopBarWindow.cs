@@ -32,9 +32,7 @@ internal sealed class TopBarWindow : Window
         ShowActivated = false;
         Topmost = true;
         UseLayoutRounding = true;
-#if FULL_DESKTOP
-        Content = main.DetachDesktopHeader();
-#else
+#if !FULL_DESKTOP
         Content = main.DetachHeader();
 #endif
         _appBar = new AppBarWindowService(this, fullScreen, topEdge: true, leftBoundary: leftBoundary);
@@ -44,10 +42,14 @@ internal sealed class TopBarWindow : Window
         Closed += (_, _) =>
         {
             _appBar.Dispose();
-            Content = null;
 #if FULL_DESKTOP
-            main.RestoreDesktopHeader();
+            if (Content != null)
+            {
+                Content = null;
+                main.RestoreDesktopHeader();
+            }
 #else
+            Content = null;
             main.RestoreHeader();
 #endif
             _restored = true;
@@ -63,21 +65,22 @@ internal sealed class TopBarWindow : Window
         _appBar.RegistrationLost += failure;
         WindowTransitions.SetVisible(this, false);
         Show();
+#if FULL_DESKTOP
+        // Both bars stay cloaked until their final positions and controls are ready.
+        return !registerAppBar || _appBar.Register();
+#else
         if (registerAppBar)
         {
             var registered = _appBar.Register();
             if (registered) WindowTransitions.SetVisible(this, true);
             return registered;
         }
-#if FULL_DESKTOP
-        Left = Top = 0;
-#else
         Left = 96;
         Top = 0;
         Width = Math.Max(1, SystemParameters.PrimaryScreenWidth - 96);
-#endif
         WindowTransitions.SetVisible(this, true);
         return true;
+#endif
     }
 
     internal bool Release()

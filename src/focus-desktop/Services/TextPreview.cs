@@ -12,24 +12,32 @@ internal static class TextPreview
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePipeTables().UseAutoLinks().DisableHtml().Build();
 
-    internal static string Render(string path, string studyFolder, bool fullText = false)
+    internal static string Render(string path, string studyFolder, bool fullText = false, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (!UrlFilter.IsPathUnderDirectory(path, studyFolder))
             throw new UnauthorizedAccessException("文件不在学习目录内。");
 #if INTEGRATION
-        int previewBytes = fullText ? int.MaxValue : 4 * 1024 * 1024;
+        const int fullLimit = 16 * 1024 * 1024;
+        int previewBytes = fullText ? fullLimit : 4 * 1024 * 1024;
         long remainingImages = 16 * 1024 * 1024;
 #else
-        const int previewBytes = int.MaxValue;
+        const int fullLimit = int.MaxValue, previewBytes = int.MaxValue;
         long remainingImages = long.MaxValue;
 #endif
         using var input = File.OpenRead(path);
-        if (fullText && input.Length > Array.MaxLength)
-            throw new InvalidDataException("文件过大，无法一次读取全文，请分段阅读。");
+        if (fullText && input.Length > fullLimit)
+            throw new InvalidDataException("超出全文预览上限，请将文件分段后阅读。");
         var truncated = input.Length > previewBytes;
         var bytes = new byte[Math.Min(input.Length, previewBytes)];
-        input.ReadExactly(bytes);
+        for (int offset = 0; offset < bytes.Length; offset += 65536)
+        {
+            token.ThrowIfCancellationRequested();
+            input.ReadExactly(bytes.AsSpan(offset, Math.Min(65536, bytes.Length - offset)));
+        }
+        token.ThrowIfCancellationRequested();
         var (text, encoding) = Decode(bytes, truncated);
+        token.ThrowIfCancellationRequested();
         if (text.Contains('\0')) throw new InvalidDataException("文本包含 NUL 字符；请另存为 UTF-8 或带 BOM 的 UTF-16 后重试。");
         string body;
         if (string.Equals(Path.GetExtension(path), ".md", StringComparison.OrdinalIgnoreCase))
@@ -38,6 +46,7 @@ internal static class TextPreview
             var source = new Uri(new Uri(path).AbsoluteUri);
             foreach (var link in document.Descendants<LinkInline>())
             {
+                token.ThrowIfCancellationRequested();
                 if (!link.IsImage && link.Url?.StartsWith('#') == true) continue;
                 if (!Uri.TryCreate(source, link.Url, out var uri)) { link.Url = link.IsImage ? "data:," : ""; continue; }
                 if (!link.IsImage) { link.Url = uri.AbsoluteUri; continue; }
@@ -66,10 +75,14 @@ internal static class TextPreview
                     link.AppendChild(new LiteralInline("（图片无法读取）"));
                 }
             }
+            token.ThrowIfCancellationRequested();
             body = document.ToHtml(Pipeline);
         }
         else body = $"<pre class=plain><code>{WebUtility.HtmlEncode(text)}</code></pre>";
-        if (truncated)
+        token.ThrowIfCancellationRequested();
+        if (input.Length > fullLimit)
+            body = "<aside>当前显示开头 4 MiB。全文预览上限为 16 MiB，请将文件分段后阅读。</aside>" + body;
+        else if (truncated)
             body = $"<aside>当前显示开头 4 MiB。<a href=\"?full=1\">加载全文（{input.Length / 1048576d:N1} MiB）</a> 可能需要更多时间和内存。</aside>" + body;
         return Page(body, encoding);
     }

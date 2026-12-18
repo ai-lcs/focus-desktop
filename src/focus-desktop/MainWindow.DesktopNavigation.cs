@@ -19,7 +19,8 @@ public partial class MainWindow
     internal FrameworkElement DetachDesktopSidebar(DockWindow dock)
     {
         _desktopDock = dock;
-        (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(DesktopWindowProc);
+        // Reserve the original insets until both independent windows are visible.
+        MainLayout.ColumnDefinitions[0].Width = new GridLength(_bars.Sidebar.ActualWidth);
         MainLayout.Children.Remove(_bars.Sidebar);
         return _bars.Sidebar;
     }
@@ -29,6 +30,7 @@ public partial class MainWindow
         if (_desktopDock == null) return;
         (PresentationSource.FromVisual(this) as HwndSource)?.RemoveHook(DesktopWindowProc);
         _desktopDock = null;
+        MainLayout.ColumnDefinitions[0].Width = GridLength.Auto;
         MainLayout.Children.Add(_bars.Sidebar);
     }
 
@@ -42,8 +44,14 @@ public partial class MainWindow
     internal FrameworkElement DetachDesktopHeader()
     {
         MainLayout.Children.Remove(_bars.Header);
-        MainLayout.RowDefinitions[0].Height = new GridLength(0);
         return _bars.Header;
+    }
+
+    internal void CompleteDesktopNavigationTransfer()
+    {
+        (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(DesktopWindowProc);
+        MainLayout.ColumnDefinitions[0].Width = GridLength.Auto;
+        MainLayout.RowDefinitions[0].Height = new GridLength(0);
     }
 
     internal void RestoreDesktopHeader()

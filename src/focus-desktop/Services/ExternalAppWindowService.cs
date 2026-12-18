@@ -154,6 +154,9 @@ public sealed class ExternalAppWindowService : IDisposable
     private IntPtr _moveHook, _locationHook;
     private volatile IntPtr _selectedWindow;
     private volatile bool _externalRequested;
+    private string? _requestedEntry;
+    // Only a shell launch can produce a late first window or a transient splash.
+    private readonly Dictionary<string, long> _startupUntil = new(StringComparer.OrdinalIgnoreCase);
     internal event Action? WorkspaceObscured;
     internal event Action? WindowReady;
     private bool _dragging;
@@ -303,6 +306,7 @@ public sealed class ExternalAppWindowService : IDisposable
     {
 #if FULL_DESKTOP
         _externalRequested = true;
+        lock (_windowStateGate) _requestedEntry = entryId;
         SelectWindow(IntPtr.Zero);
 #endif
         return _intents.Begin(entryId);
@@ -349,7 +353,22 @@ public sealed class ExternalAppWindowService : IDisposable
             var window = await Task.Run(() => _intents.IsCurrent(intent) ? FindWindow(entry) : IntPtr.Zero,
                 _lifetime.Token).ConfigureAwait(false);
             if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
-            if (window == IntPtr.Zero)
+            var betweenWindows = false;
+#if FULL_DESKTOP
+            lock (_windowStateGate)
+            {
+                if (!IsCurrentIntent(intent)) return MakeResult(false, true, null, intent);
+                // A repeated click must share the startup probe even if a splash is already visible.
+                if (_startupUntil.GetValueOrDefault(entry.Id) == long.MaxValue) window = IntPtr.Zero;
+                if (window == IntPtr.Zero)
+                {
+                    betweenWindows = _startupUntil.TryGetValue(entry.Id, out var until)
+                        && until > Environment.TickCount64 && until != long.MaxValue;
+                    if (!betweenWindows) _startupUntil[entry.Id] = long.MaxValue;
+                }
+            }
+#endif
+            if (window == IntPtr.Zero && !betweenWindows)
             {
                 var launchTask = _launches.GetOrStart(entry.Id, () => LaunchAndWaitAsync(entry, _lifetime.Token));
                 var observation = System.Diagnostics.Stopwatch.StartNew();
@@ -369,7 +388,7 @@ public sealed class ExternalAppWindowService : IDisposable
             }
 
             if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
-            if (window == IntPtr.Zero)
+            if (window == IntPtr.Zero && !betweenWindows)
                 // Shell launch succeeded. A slow or handed-off application is not
                 // a failed launch, and must not be covered by the Focus Desk home.
                 return MakeResult(false, false, null, intent) with { LaunchPending = true };
@@ -389,7 +408,7 @@ public sealed class ExternalAppWindowService : IDisposable
                 if (responsive)
                 {
                     var attempt = await ActivateOnDispatcherAsync(entry, current, intent).ConfigureAwait(false);
-                    if (attempt.Activated || attempt.Superseded || IsWindowVisible(current)
+                    if (attempt.Activated || attempt.Superseded || (!attempt.Retry && IsWindowVisible(current))
                         || Environment.TickCount64 >= deadline)
                         return MakeResult(attempt.Activated, attempt.Superseded, attempt.Error, intent);
                 }
@@ -469,6 +488,16 @@ public sealed class ExternalAppWindowService : IDisposable
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
 #if INTEGRATION
 #if FULL_DESKTOP
+            bool startup;
+            lock (_windowStateGate) startup = _startupUntil.GetValueOrDefault(entry.Id) > Environment.TickCount64;
+            if (startup)
+            {
+                // A splash can block after accepting its first resize. Recheck before
+                // lowering the host, without delaying switches to established windows.
+                var ready = await Task.Run(() => RespondsToMessages(hwnd));
+                if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
+                if (!ready) return new ActivationAttempt(false, false, "窗口尚未就绪，请稍后再试。", Retry: true);
+            }
             if (!IsWindowVisible(hwnd)) return new ActivationAttempt(false, false, "应用窗口已关闭。");
             WindowReady?.Invoke();
 #endif
@@ -510,13 +539,14 @@ public sealed class ExternalAppWindowService : IDisposable
         bool activated, bool superseded, string? error, long intent) =>
         new(activated, superseded, error) { IntentToken = intent };
 
-    private readonly record struct ActivationAttempt(bool Activated, bool Superseded, string? Error);
+    private readonly record struct ActivationAttempt(bool Activated, bool Superseded, string? Error, bool Retry = false);
 
     public void CancelRequests()
     {
         _intents.Cancel();
 #if FULL_DESKTOP
         _externalRequested = false;
+        lock (_windowStateGate) _requestedEntry = null;
         SelectWindow(IntPtr.Zero);
 #endif
     }
@@ -570,7 +600,23 @@ public sealed class ExternalAppWindowService : IDisposable
 
     private async Task<IntPtr?> LaunchAndWaitAsync(ExternalAppEntry entry, CancellationToken cancellationToken)
     {
-        using (await Task.Run(() => ExternalAppCatalog.Launch(entry), cancellationToken).ConfigureAwait(false)) { }
+#if FULL_DESKTOP
+        IntPtr? window = null;
+        try { return window = await ProbeLaunchAsync(entry, cancellationToken).ConfigureAwait(false); }
+        finally
+        {
+            lock (_windowStateGate)
+            {
+                if (window == null) _startupUntil.Remove(entry.Id);
+                else if (_startupUntil.ContainsKey(entry.Id)) _startupUntil[entry.Id] = Environment.TickCount64 + 4000;
+            }
+        }
+    }
+
+    private async Task<IntPtr?> ProbeLaunchAsync(ExternalAppEntry entry, CancellationToken cancellationToken)
+    {
+#endif
+        using var launched = await Task.Run(() => ExternalAppCatalog.Launch(entry), cancellationToken).ConfigureAwait(false);
 
         // Retain the shared launch while a slow application starts, so another
         // click reuses it. Observation ending never closes or terminates the app.
@@ -582,7 +628,15 @@ public sealed class ExternalAppWindowService : IDisposable
             if (hwnd != IntPtr.Zero)
             {
 #if FULL_DESKTOP
-                // Give a newly shown window one startup interval to hand off to its main frame.
+                // Show() can pump messages before a new GUI process enters its event loop.
+                // Wait only for the process we started, never for an existing or handed-off app.
+                GetWindowThreadProcessId(hwnd, out var pid);
+                if (launched != null && pid == launched.Id)
+                {
+                    try { launched.WaitForInputIdle(2000); }
+                    catch (InvalidOperationException) { } // Exited or no GUI message queue.
+                    catch (System.ComponentModel.Win32Exception) { } // Fall back to the window probe.
+                }
                 await Task.Delay(120, cancellationToken).ConfigureAwait(false);
 #endif
                 return hwnd;
@@ -808,6 +862,25 @@ public sealed class ExternalAppWindowService : IDisposable
             {
                 if (_disposed || foregroundVersion != Volatile.Read(ref _foregroundEventVersion)
                     || GetForegroundWindow() != hwnd) return;
+#if FULL_DESKTOP
+                // A previously used window can still be selected manually. Only suppress
+                // the first unowned foreground event of a superseded launch, once.
+                if (_requestedEntry != entry.Id && handles.Count == 1 && !_recentWindows.ContainsKey(entry.Id)
+                    && _startupUntil.Remove(entry.Id, out var until) && until > Environment.TickCount64)
+                {
+                    var selected = _selectedWindow;
+                    var intent = _intents.CurrentVersion;
+                    if (selected != IntPtr.Zero && _activeEntryId == _requestedEntry)
+                        System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+                        {
+                            if (IsCurrentIntent(intent) && _selectedWindow == selected && GetForegroundWindow() == hwnd
+                                && foregroundVersion == Volatile.Read(ref _foregroundEventVersion)
+                                && IsWindowVisible(selected) && IsWindowEnabled(selected) && !IsIconic(selected))
+                                SetForegroundWindow(selected);
+                        });
+                    return;
+                }
+#endif
                 _recentWindows[entry.Id] = hwnd;
                 foreach (var handle in handles) _knownWindows.Add(handle);
                 _activeEntryId = entry.Id;
@@ -841,7 +914,7 @@ public sealed class ExternalAppWindowService : IDisposable
 #if FULL_DESKTOP
         if (_selectedWindow == IntPtr.Zero || !IsOrdinaryApplication(hwnd)) return;
 #endif
-        if (previousEntry != null) ScheduleActiveWindowCheck(previousEntry, previousRevision, currentIntent, IntPtr.Zero);
+        if (previousEntry != null) ScheduleActiveWindowCheck(previousEntry, previousRevision, currentIntent, IntPtr.Zero, foregroundVersion);
     }
 
 #if FULL_DESKTOP
@@ -879,12 +952,26 @@ public sealed class ExternalAppWindowService : IDisposable
         }
     }
 
-    private void ScheduleActiveWindowCheck(string entryId, long revision, long intent, IntPtr unavailableWindow)
+    private void ScheduleActiveWindowCheck(string entryId, long revision, long intent, IntPtr unavailableWindow, long foregroundVersion = 0)
     {
         _ = Task.Run(async () =>
         {
-            await Task.Delay(160).ConfigureAwait(false);
-            if (_disposed || !_intents.IsCurrent(intent)) return;
+            var delay = 160;
+#if FULL_DESKTOP
+            // During startup an unrelated foreground event can precede destruction
+            // of the splash. Give the dedicated destruction handler precedence.
+            if (unavailableWindow == IntPtr.Zero)
+            {
+                lock (_windowStateGate)
+                {
+                    if (_requestedEntry == entryId && _startupUntil.TryGetValue(entryId, out var until))
+                        delay = (int)Math.Clamp(until - Environment.TickCount64, delay, 4000);
+                }
+            }
+#endif
+            await Task.Delay(delay).ConfigureAwait(false);
+            if (!IsCurrentIntent(intent) || (foregroundVersion != 0
+                && foregroundVersion != Volatile.Read(ref _foregroundEventVersion))) return;
 
             ExternalAppEntry? entry;
             lock (_windowStateGate)
@@ -907,6 +994,38 @@ public sealed class ExternalAppWindowService : IDisposable
             var foreground = GetForegroundWindow();
 #if FULL_DESKTOP
             if (_selectedWindow == IntPtr.Zero || (unavailableWindow == IntPtr.Zero && !IsOrdinaryApplication(foreground))) return;
+            var selected = _selectedWindow;
+            if (unavailableWindow == IntPtr.Zero && !IsWindowVisible(selected)) return;
+            if (unavailableWindow == selected && !IsWindowVisible(selected) && !IsIconic(selected))
+            {
+                bool startup;
+                lock (_windowStateGate)
+                    startup = _requestedEntry == entryId && _startupUntil.TryGetValue(entryId, out var until)
+                        && until > Environment.TickCount64;
+                if (startup)
+                {
+                    App.SmokeLog($"startup: waiting for replacement, intent={intent}");
+                    for (var i = 0; i < 18; i++)
+                    {
+                        if (!IsCurrentIntent(intent) || _selectedWindow != selected) return;
+                        lock (_windowStateGate) if (_activeWindowRevision != revision) return;
+                        var next = FindWindow(entry, includeMinimized: false);
+                        if (next != IntPtr.Zero && RespondsToMessages(next))
+                        {
+                            try
+                            {
+                                var attempt = await ActivateOnDispatcherAsync(entry, next, intent).ConfigureAwait(false);
+                                if (attempt.Activated) return;
+                                if (attempt.Retry) continue;
+                            }
+                            catch (OperationCanceledException) { return; }
+                            break;
+                        }
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
+                    foreground = GetForegroundWindow();
+                }
+            }
 #endif
             var processCache = new Dictionary<uint, ExternalWindowIdentity>();
             if (foreground != IntPtr.Zero
@@ -922,8 +1041,12 @@ public sealed class ExternalAppWindowService : IDisposable
             {
                 if (_activeWindowRevision != revision
                     || !string.Equals(_activeEntryId, entryId, StringComparison.OrdinalIgnoreCase)
-                    || !_intents.IsCurrent(intent))
+                    || !_intents.IsCurrent(intent)
+                    || (foregroundVersion != 0 && foregroundVersion != Volatile.Read(ref _foregroundEventVersion)))
                     return;
+#if FULL_DESKTOP
+                _startupUntil.Remove(entryId);
+#endif
                 _activeEntryId = null;
                 _activeOwnerChain.Clear();
                 unavailableRevision = ++_activeWindowRevision;

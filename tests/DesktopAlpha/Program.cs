@@ -223,9 +223,14 @@ internal static class AlphaChecks
         using var keyboard = new KeyboardGuardService();
         var dock = new DockWindow(main, focus, [fixture], keyboard, false);
         var navigation = main.MainLayout.Children.Cast<UIElement>().ToArray();
+        var homeSize = home.Size;
+        bool inlineUntilReady = false;
+        dock.SourceInitialized += (_, _) => inlineUntilReady = main.CanEnterDesktop
+            && !main.DesktopNavigationDetached && home.Size == homeSize && navigation.All(main.MainLayout.Children.Contains);
         try
         {
             Check(dock.TryShowDock(false), "show native bars without AppBar");
+            Check(inlineUntilReady, "keep home and inline navigation intact while creating the bar windows");
             await Task.Delay(250);
             Check(dock.IsNavigationShown && main.DesktopNavigationDetached && main.CanEnterDesktop, "software rail with detached exit");
             var rail = Field<Dictionary<string, Button>>(Field<object>(main, "_bars"), "_apps");

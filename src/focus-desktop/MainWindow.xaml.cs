@@ -184,6 +184,7 @@ public partial class MainWindow : Window
         {
             ++_selection;
             ++_filesRenderSeq;
+            _fileSearch?.Cancel();
             _systemControls.Dispose();
             _clock.Stop();
             _timer.Stop();
@@ -259,6 +260,10 @@ public partial class MainWindow : Window
 
         if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
         var hwnd = new WindowInteropHelper(this).Handle;
+#if FULL_DESKTOP
+        // Move and resize as one native operation so WebView2 never sees a half-sized layout.
+        if (hwnd != IntPtr.Zero && AppBarWindowService.PositionWorkspace(hwnd, workArea)) return;
+#endif
         var dpi = GetWindowDpi(hwnd);
         var scale = 96d / dpi;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -1062,6 +1067,7 @@ public partial class MainWindow : Window
     private sealed record FileRow(string Icon, string Name, string Path, bool IsDir);
     private readonly Stack<(string Dir, string Query, double Offset)> _fileParents = new();
     private int _filesRenderSeq;
+    private CancellationTokenSource? _fileSearch;
     private const int FileLimit = 2000;
 
     private ScrollViewer? FilesScroll => FileList.Template.FindName("FilesScroll", FileList) as ScrollViewer;
@@ -1090,6 +1096,7 @@ public partial class MainWindow : Window
     private void ResetFilesRoot(string root)
     {
         ++_filesRenderSeq;
+        _fileSearch?.Cancel();
         _filesRoot = _currentDir = root;
         _fileParents.Clear();
         SetFileQuery("");
@@ -1126,17 +1133,16 @@ public partial class MainWindow : Window
         FileList.ItemsSource = null;
         FilesStatus.Foreground = (Brush)FilesView.FindResource("MutedBrush");
         FilesStatus.Text = debounce ? "搜索中…" : "读取中…";
-        if (debounce)
-        {
-            await Task.Delay(200);
-            if (seq != _filesRenderSeq) return;
-        }
-
+        _fileSearch?.Cancel();
+        using var search = _fileSearch = new CancellationTokenSource();
+        var token = search.Token;
         List<FileRow> rows;
         try
         {
-            rows = await Task.Run(() => EnumerateFiles(dir, root, keyword));
+            if (debounce) await Task.Delay(200, token);
+            rows = await Task.Run(() => EnumerateFiles(dir, root, keyword, token), token);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             if (seq != _filesRenderSeq) return;
@@ -1146,6 +1152,7 @@ public partial class MainWindow : Window
                 : $"无法读取目录：{ex.Message}";
             return;
         }
+        finally { if (_fileSearch == search) _fileSearch = null; }
 
         if (seq != _filesRenderSeq) return;
         var truncated = rows.Count > FileLimit;
@@ -1160,21 +1167,31 @@ public partial class MainWindow : Window
         }, DispatcherPriority.Loaded);
     }
 
-    private static List<FileRow> EnumerateFiles(string dir, string root, string keyword)
+    private static List<FileRow> EnumerateFiles(string dir, string root, string keyword, CancellationToken token)
     {
         if (!UrlFilter.IsPathUnderDirectory(dir, root))
             throw new UnauthorizedAccessException("仅可浏览学习目录内的文件。");
 
-        IEnumerable<string> Matches(IEnumerable<string> paths) => paths
-            .Where(p => Path.GetFileName(p).Contains(keyword, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(p => Path.GetFileName(p));
+        IEnumerable<string> Matches(IEnumerable<string> paths, int limit)
+        {
+            // Preserve alphabetical order without retaining every match in a large directory.
+            var matches = new SortedSet<string>(StringComparer.CurrentCulture);
+            foreach (var path in paths)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Path.GetFileName(path).Contains(keyword, StringComparison.OrdinalIgnoreCase)) continue;
+                matches.Add(path);
+                if (matches.Count > limit) matches.Remove(matches.Max!);
+            }
+            return matches;
+        }
 
         var rows = new List<FileRow>();
-        foreach (var path in Matches(Directory.EnumerateDirectories(dir)).Take(FileLimit + 1))
+        foreach (var path in Matches(Directory.EnumerateDirectories(dir), FileLimit + 1))
             rows.Add(new("📁", Path.GetFileName(path), path, true));
         if (rows.Count > FileLimit) return rows;
 
-        foreach (var path in Matches(Directory.EnumerateFiles(dir)).Take(FileLimit + 1 - rows.Count))
+        foreach (var path in Matches(Directory.EnumerateFiles(dir), FileLimit + 1 - rows.Count))
         {
             var icon = Path.GetExtension(path).ToLowerInvariant() switch
             {

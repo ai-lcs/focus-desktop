@@ -240,20 +240,24 @@ internal sealed class DockWindow : Window
         {
 #if FULL_DESKTOP
             _changingLayout = true;
-            Content = _main.DetachDesktopSidebar(this);
             _topBar = new TopBarWindow(_main, _fullScreen, () => _appBar.Layout?.ApprovedBounds.Right ?? 0);
             _topBar.AppBar.LayoutChanged += OnAppBarLayoutChanged;
             if (!_topBar.TryShow(registerAppBar, OnRegistrationLost)) return false;
             WindowTransitions.SetVisible(this, false);
             Show();
             if (!registerAppBar) Topmost = true;
-            if (registerAppBar)
-            {
-                if (!_appBar.Register() || !_topBar.AppBar.Reposition() || _topBar.Layout is not { } layout)
-                    return false;
-                ApplyLayout(layout.WorkArea);
-            }
+            if (registerAppBar && (!_appBar.Register() || !_topBar.AppBar.Reposition() || _topBar.Layout == null))
+                return false;
+
+            // Keep the original grid intact while Show and AppBar registration pump layout.
+            Content = _main.DetachDesktopSidebar(this);
+            _topBar.Content = _main.DetachDesktopHeader();
+            _topBar.UpdateLayout();
+            UpdateLayout();
+            WindowTransitions.SetVisible(_topBar, true);
             WindowTransitions.SetVisible(this, true);
+            _main.CompleteDesktopNavigationTransfer();
+            if (_topBar.Layout is { } layout) ApplyLayout(layout.WorkArea);
             _changingLayout = false;
             return true;
 #else

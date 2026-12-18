@@ -21,7 +21,9 @@ public partial class MainWindow
     {
         var label = new TextBlock
         {
-            Text = "登录准备    现在可以登录网站或直接退出。首次进入成功后，下次启动会自动进入专注桌面。",
+            Text = !automatic && RecoveryService.RequiresEntryConfirmation
+                ? "上次专注异常中断，桌面已恢复。确认准备好后，请点击进入专注桌面。"
+                : "登录准备    现在可以登录网站或直接退出。首次进入成功后，下次启动会自动进入专注桌面。",
             Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, 0, 16, 0)
         };

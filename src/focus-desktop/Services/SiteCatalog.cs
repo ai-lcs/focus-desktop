@@ -170,15 +170,20 @@ public static class SiteCatalog
     {
         if (!TryParseHttpUrl(rawUrl, out var uri, out var host) || host == null) return null;
 
-        ComputeEffectiveDomains(cfg, out var wl, out var ld);
-        var allDomains = wl.Concat(ld);
+        // An explicitly empty wizard draft has no conflicts. Legacy settings omit Sites.
+        IEnumerable<string> allDomains = [];
+        if (cfg.Sites is not { Count: 0 })
+        {
+            ComputeEffectiveDomains(cfg, out var wl, out var ld);
+            allDomains = wl.Concat(ld);
+        }
         if (extraConflictDomains != null) allDomains = allDomains.Concat(extraConflictDomains);
         if (allDomains.Any(d => SameOrSubdomain(host, d))) return null;
 
-        var entries = cfg.Sites ??= new List<SiteEntry>();
-        var url = uri!.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        var entries = cfg.Sites ?? [];
+        var url = uri!.AbsoluteUri;
         if (entries.Any(e => e.Url != null &&
-            string.Equals(e.Url.TrimEnd('/'), url, StringComparison.OrdinalIgnoreCase)))
+            string.Equals(e.Url.TrimEnd('/'), url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
             return null;
 
         var title = string.IsNullOrWhiteSpace(rawTitle) ? host : rawTitle.Trim();

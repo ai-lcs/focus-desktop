@@ -199,7 +199,10 @@ internal sealed class AppBarWindowService : IDisposable
         catch { return false; }
     }
 
-    internal static bool WorkAreaMatches(MonitorWorkAreaSnapshot expected)
+    internal static bool WorkAreaMatches(MonitorWorkAreaSnapshot expected) =>
+        WorkAreaMismatch(expected).Length == 0;
+
+    internal static string WorkAreaMismatch(MonitorWorkAreaSnapshot expected)
     {
         var rect = new RECT
         {
@@ -210,13 +213,14 @@ internal sealed class AppBarWindowService : IDisposable
         };
         var monitor = MonitorFromRect(ref rect, MonitorDefaultToNull);
         var info = new MONITORINFOEX { Size = Marshal.SizeOf<MONITORINFOEX>(), Device = string.Empty };
-        if (monitor == IntPtr.Zero || !GetMonitorInfoEx(monitor, ref info)) return false;
+        if (monitor == IntPtr.Zero || !GetMonitorInfoEx(monitor, ref info)) return "未找到原显示器。";
 
         var actualMonitor = new DesktopRect(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right, info.Monitor.Bottom);
         var actualWork = new DesktopRect(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom);
-        return string.Equals(info.Device, expected.Device, StringComparison.OrdinalIgnoreCase)
-            && actualMonitor == expected.MonitorBounds
-            && actualWork == expected.WorkArea;
+        if (!string.Equals(info.Device, expected.Device, StringComparison.OrdinalIgnoreCase))
+            return "显示器设备已变化，请检查连接和主屏设置。";
+        if (actualMonitor != expected.MonitorBounds) return "显示器分辨率或排列位置已变化。";
+        return actualWork != expected.WorkArea ? "工作区边界已变化，请检查任务栏和其他桌面栏。" : "";
     }
 
     internal bool Reposition()
@@ -367,6 +371,14 @@ internal sealed class AppBarWindowService : IDisposable
         return new AppBarLayout(approved, topEdge
             ? workArea with { Top = approved.Bottom }
             : workArea with { Left = approved.Right });
+    }
+
+    internal static bool PositionWorkspace(IntPtr hwnd, DesktopRect bounds)
+    {
+        if (GetWindowRect(hwnd, out var current) && current.Left == bounds.Left && current.Top == bounds.Top
+            && current.Right == bounds.Right && current.Bottom == bounds.Bottom) return true;
+        return SetWindowPos(hwnd, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+            SwpNoActivate | SwpNoOwnerZOrder | 0x0004); // SWP_NOZORDER
     }
 
     internal static bool IsMinimizeCommand(int message, IntPtr command) =>

@@ -1,82 +1,88 @@
-# Focus Desk
+# Focus Desk 3.0
 
-Focus Desk 是一款 Windows 全屏学习桌面。读讲义、查网页、写笔记时，顶部切换资料，左侧切换软件。回到首页就能看到本次目标、自由计时和番茄钟。
+**一张 Windows 全屏学习桌面。** 顶部放网页和讲义，左侧放常用软件，首页留给这次要做的事。
 
-[下载已发布的稳定版](https://github.com/ai-lcs/focus-desktop/releases/latest) · [3.0 更新说明](docs/releases/v3.0.0.md) · [反馈问题](https://github.com/ai-lcs/focus-desktop/issues)
+[下载安装版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.0/FocusDesk-Setup-3.0.0.exe) · [下载便携版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.0/focus-desk-portable-3.0.0.zip) · [SHA-256 校验值](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.0/focus-desk-3.0.0-sha256.txt) · [更新说明](docs/releases/v3.0.0.md) · [反馈问题](https://github.com/ai-lcs/focus-desktop/issues)
 
-本文介绍 3.0。请以 GitHub Releases 页面实际列出的版本为准。
+![Focus Desk 3.0 潮汐首页，顶部为网页和学习文件，左侧为软件栏，右侧为计时器](docs/images/v3/home.png)
 
-![潮汐首页的登录准备模式，左侧显示学习目标，右侧为自由计时和番茄钟](docs/images/v3/home.png)
+我做 Focus Desk，是因为打开电脑准备学习时，最容易分心的往往是切换窗口的那几秒。想查一个公式，顺手点开了消息。等再回到讲义，已经忘了刚才读到哪一行。
 
-## 第一次使用
+在 3.0 里，我把读资料、查网页和打开软件放在了同一个工作区。比如今天要「读完第三章，用 Python 复现一个例题」，就可以把 PDF 留在文件标签里，顶部打开课程网页，左侧放 VS Code。写到一半需要核对公式，点一下就能回到讲义。
 
-需要 Windows x64 和 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。安装版和便携版都自带 .NET 运行环境。程序没有数字签名，下载后可用 `Get-FileHash` 计算 SHA-256，与同版本校验清单核对。
+## 先选一个版本
 
-1. 安装版运行 `FocusDesk-Setup-3.0.0.exe`。便携版把 `focus-desk-portable-3.0.0.zip` 完整解压到可写目录，保留 `portable.flag`，再运行 `focus-desktop.exe`。
-2. 选择学习文件夹。请把讲义和笔记放在程序及应用数据目录之外。
-3. 选择网站、调整顺序，设置退出短语，再添加常用软件。也可以保留空软件栏。
-4. 在登录准备页登录网站，确认退出短语，保存其他软件中的工作。此时可以使用自由计时，也可以直接退出。
-5. 点击「进入专注桌面」后，程序会隐藏任务栏，固定顶部和左侧导航，并限制部分系统快捷键。**首次成功进入后，后续启动会自动进入专注桌面。**
+需要 **Windows x64** 和 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。两个版本都自带 .NET 运行环境。发布文件未签名，下载后可用 PowerShell 的 `Get-FileHash` 与上方校验值核对。
 
-<details>
-<summary>查看网站设置界面</summary>
-
-![在首次配置向导中添加网站并调整顺序](docs/images/v3/sites.png)
-
-</details>
-
-## 完成一段学习
-
-在潮汐首页写下一个具体目标，例如「完成三道矩阵运算题」。自由计时和番茄钟可以分别开始、暂停。左下角设置可调整背景和外观。
-
-**硬性专注**开关预选 30 分钟。点击开始后，当前工作段不能暂停、重置、改时长或提前退出。电脑睡眠时间也计入时长。结束后可从右上角「退出」输入退出短语，返回 Windows。
-
-![硬性专注工作段内的退出提示，示例使用临时短语](docs/images/v3/hard-focus.png)
-
-- **网页**可同时打开最多五个网站。打开第六个时，先关闭一个已有标签。
-- **学习文件**支持搜索和预览 PDF、Markdown、TXT 及常见图片。文件标签不占用网站名额。再次打开已在阅读的文件会返回原标签。
-- **外部软件**仍在各自的 Windows 进程中运行。启动较慢时可先切回资料，稍后再点侧栏。Word、编辑器等软件中的修改要自行保存。遇到保存弹窗，请先处理弹窗。
-- **使用边界**。外部软件可以通过链接、终端或子进程打开其他程序。Focus Desk 适合自我管理，无法提供系统级安全隔离。
-
-<details>
-<summary>查看 PDF 阅读和外观设置</summary>
-
-![在学习文件页阅读三页示例 PDF](docs/images/v3/reading.png)
-
-![在桌面设置中更换背景和调整模糊程度](docs/images/v3/appearance.png)
-
-</details>
-
-## 修改设置与升级
-
-退出专注后，从开始菜单打开「Focus Desk 设置」。便携版在解压目录运行 `.\focus-desktop.exe --configure`。可重新选择学习目录、网站、软件和退出短语，无需卸载。
-
-| 版本 | 数据目录 | 更新方式 |
+| | 安装版 | 便携版 |
 | --- | --- | --- |
-| 安装版 | `%LOCALAPPDATA%\focus-desktop-dock` | 正常退出并备份数据目录，再运行新版安装程序 |
-| 便携版 | 程序旁的 `focus-desktop-data` | 备份原目录，新包解压到独立目录。确认无待恢复会话后再迁移同产品线的数据，跳过会话标记 |
+| 开始使用 | 运行安装程序，从桌面快捷方式打开 | 完整解压到可写目录，保留 `portable.flag`，运行 `focus-desktop.exe` |
+| 修改配置 | 开始菜单 → Focus Desk 设置 | 在解压目录运行 `.\focus-desktop.exe --configure` |
+| 数据位置 | `%LOCALAPPDATA%\focus-desktop-dock` | 程序旁的 `focus-desktop-data` |
 
-3.0 沿用 2.1.5 安装身份和数据位置。**请勿先卸载 2.1.5，旧卸载程序会清理数据。** 原来的首次设置标记不会触发 3.0 自动接管。个别网站可能需要重新登录。请勿同时运行两版。需要回退时，先退出并确认桌面正常，保留当前数据副本，再使用原版安装包和对应的升级前备份。
+> **从 2.1.5 升级，请先退出并备份数据，不要先卸载旧版。** 旧卸载程序会清理数据。安装版可直接运行新版安装程序。便携版请先备份整个目录，再将新版程序文件覆盖到原目录，保留数据目录和标记文件。升级前确认任务栏已恢复，两版不要同时运行。个别网站可能需要重新登录。
 
-3.0 交互卸载默认保留用户数据，明确选择清除才会尝试删除当前账户的应用数据。静默卸载保留数据。请勿分享使用过的便携目录、配置、浏览器资料和日志。旧 1.0.x 的 `%LOCALAPPDATA%\focus-desktop` 不会自动迁移。
+## 第一次进入
 
-## 如果桌面未恢复
+1. 选择学习文件夹。讲义和笔记请放在程序与数据目录之外。
+2. 勾选网站或粘贴自定义网址，按使用习惯排序。课程参数和页内定位会保留，请避免保存含登录凭据的临时链接。
+3. 设定并记住退出短语，选择常用软件。只用网页和文件也可以跳过软件选择。
+4. 在登录准备页先登录需要的网站，保存其他软件里的工作，再点击「进入专注桌面」。
 
-正常退出会自动恢复任务栏和工作区。若程序异常结束，先等约 20 秒。原来开启了自动隐藏时，请移到屏幕边缘检查。若仍异常，确认主程序已退出，打开「Focus Desk 设置」重试恢复。
+进入后，Windows 任务栏会隐藏，部分系统快捷键会受限。**首次成功进入后，后续正常启动会自动进入专注。** 想调整设置，请先退出，再使用上表中的设置入口。
 
-必要时，使用开始菜单「Focus Desk 恢复」，或在发生异常的那一版程序目录运行 `.\focus-desktop.exe --restore`。请保留原目录和 `session_state.json`，恢复原显示器布局后再试。无法核验上次会话时，程序会保留记录并阻止重新接管。请勿手工删除标记。
+<details>
+<summary>查看网站设置和桌面外观</summary>
 
-## 构建与测试
+![添加自定义网站并调整顺序](docs/images/v3/sites.png)
 
-Windows x64 上使用 .NET 10 SDK 和 PowerShell。桌面外壳使用 WPF，WebView2 负责首页和阅读页面，Win32 AppBar 管理工作区，独立守护进程在主程序异常退出后检查恢复状态。
+![在首页更换背景并调节模糊程度](docs/images/v3/appearance.png)
+
+</details>
+
+## 学习时怎么用
+
+| 想做什么 | 操作 |
+| --- | --- |
+| 记录学习时间 | 首页写下目标，开始自由计时。番茄钟可以独立运行。 |
+| 查资料 | 最多同时打开 5 个网页标签。加载较慢时可以继续等待或重新打开。 |
+| 阅读讲义 | 从「学习文件」搜索 PDF、Markdown、TXT 和常见图片。文件标签不占网页名额。文本首屏最多载入 4 MiB，全文预览上限为 16 MiB。 |
+| 写代码或笔记 | 点击左侧软件图标。外部软件独立运行，文档仍需自行保存。遇到保存或确认弹窗时请先处理弹窗。 |
+| 回到 Windows | 点击右上角「退出」，输入设定的退出短语。 |
+
+![通过独立文件标签阅读 PDF 讲义](docs/images/v3/reading.png)
+
+### 开启硬性专注前
+
+硬性专注预选 30 分钟，点击开始才生效。**工作段内无法暂停、重置、修改时长或提前退出。** 电脑睡眠时间也计入时长。第一次使用建议先用普通番茄钟，熟悉退出流程。
+
+![硬性专注期间的退出提示和剩余时间](docs/images/v3/hard-focus.png)
+
+Focus Desk 适合自我管理。外部软件仍可通过链接、终端或子进程打开其他程序，无法提供系统级安全隔离。
+
+## 异常退出后怎么办
+
+正常退出会恢复任务栏和工作区。如果主程序意外退出，守护进程会尝试恢复桌面。请先等约 20 秒，再检查任务栏。若界面持续无响应，请留意独立恢复提示。
+
+如果桌面仍未恢复，确认主程序已退出，使用开始菜单中的「Focus Desk 恢复」，或在原程序目录运行 `.\focus-desktop.exe --restore`。若显示器连接或排列已变化，请恢复原布局后重试。保留原目录和 `session_state.json`，以便程序核验会话。异常恢复后需要手动确认才会再次进入专注。
+
+网页异常重建时，程序会尝试恢复适合重新打开的同源页面。登录回调、表单提交等页面可能回到网站入口。未提交的内容和滚动位置可能丢失。多屏恢复和不同软件的启动行为仍需更多实机验证。
+
+## 数据与卸载
+
+3.0 卸载默认保留当前账户的数据，交互卸载时可主动选择清除。旧 1.0.x 的 `%LOCALAPPDATA%\focus-desktop` 不会自动迁移。反馈问题时请附上系统版本、缩放比例和复现步骤，避免上传配置、Cookie、私人文档或使用过的便携目录。
+
+## 从源码构建
+
+使用 Windows x64、.NET 10 SDK 和 PowerShell。完整打包还需要 Inno Setup 6。默认构建包含真实桌面接管功能。只调试界面时可在构建命令后加 `-p:FocusPreview=Integration`。
 
 ```powershell
 dotnet build src/focus-desktop/focus-desktop.csproj -c Release
 dotnet run --project tests/DesktopSession -c Release
 ./tests/verify-uninstall-data-policy.ps1
-./installer/build-release.ps1 -OutputDirectory ./release/3.0.0-candidate
+./installer/build-release.ps1 -OutputDirectory ./release/3.0.0
 ```
 
-完整打包还需 Inno Setup 6，输出目录应当尚不存在。只构建便携版可加 `-SkipInstaller`。默认构建包含真实桌面接管功能。调试界面可加 `-p:FocusPreview=Integration`。真实安装、升级、接管与崩溃测试请使用[可还原的独立 Windows 环境](tests/INSTALLER_TEST_ISOLATION.md)。
+打包时请使用尚不存在的输出目录。只生成便携版可加 `-SkipInstaller`。真实接管、安装升级和崩溃恢复测试请使用[独立 Windows 环境](tests/INSTALLER_TEST_ISOLATION.md)。
 
-[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [更新记录](CHANGELOG.md)
+[更新记录](CHANGELOG.md) · [旧版 2.x 演示视频](https://ai-lcs.xyz/assets/focus-desk-demo.mp4) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
