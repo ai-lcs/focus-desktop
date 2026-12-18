@@ -48,6 +48,7 @@ public partial class MainWindow
     {
         _softwareWindows = windows;
         windows.ForegroundChanged += OnSoftwareForegroundChanged;
+        windows.WindowReady += PrepareForExternalWindow;
         SetSoftwareNotice("");
     }
 
@@ -90,6 +91,7 @@ public partial class MainWindow
         if (_softwareWindows == null) return;
         _softwareWindows.ForegroundChanged -= OnSoftwareForegroundChanged;
 #if FULL_DESKTOP
+        _softwareWindows.WindowReady -= PrepareForExternalWindow;
         _softwareWindows.CancelRequests();
 #else
         _softwareWindows.Dispose();
@@ -183,7 +185,6 @@ public partial class MainWindow
                 SetSoftwareNotice("进入专注模式后才能打开外部软件。");
                 return;
             }
-            PrepareForExternalWindow();
 #else
             if (_softwareWindows == null)
             {
@@ -196,8 +197,7 @@ public partial class MainWindow
             var intent = windows.BeginIntent(id);
             SetSoftwareNotice("");
             var activation = windows.ActivateAsync(entry, intent);
-            if (await Task.WhenAny(activation, Task.Delay(450)) != activation && windows.IsCurrentIntent(intent)
-                && _activeSoftware != id)
+            if (await Task.WhenAny(activation, Task.Delay(450)) != activation && windows.IsCurrentIntent(intent))
                 SetSoftwareNotice($"正在打开\n{entry.DisplayName}…");
             var result = await activation;
             if (request != _switchRequest || !windows.IsCurrentIntent(intent) || result.Superseded) return;

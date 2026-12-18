@@ -155,6 +155,7 @@ public sealed class ExternalAppWindowService : IDisposable
     private volatile IntPtr _selectedWindow;
     private volatile bool _externalRequested;
     internal event Action? WorkspaceObscured;
+    internal event Action? WindowReady;
     private bool _dragging;
     private long _refitVersion;
     private long _refitting;
@@ -373,6 +374,34 @@ public sealed class ExternalAppWindowService : IDisposable
                 // a failed launch, and must not be covered by the Focus Desk home.
                 return MakeResult(false, false, null, intent) with { LaunchPending = true };
 
+#if FULL_DESKTOP
+            // A startup frame can disappear before the real window is created.
+            // Follow the same frozen entry without issuing another shell launch.
+            var deadline = Environment.TickCount64 + 4000;
+            while (IsCurrentIntent(intent))
+            {
+                var (current, responsive) = await Task.Run(() =>
+                {
+                    var candidate = FindWindow(entry, window);
+                    return (candidate, candidate != IntPtr.Zero && RespondsToMessages(candidate));
+                }, _lifetime.Token).ConfigureAwait(false);
+                if (!IsCurrentIntent(intent)) break;
+                if (responsive)
+                {
+                    var attempt = await ActivateOnDispatcherAsync(entry, current, intent).ConfigureAwait(false);
+                    if (attempt.Activated || attempt.Superseded || IsWindowVisible(current)
+                        || Environment.TickCount64 >= deadline)
+                        return MakeResult(attempt.Activated, attempt.Superseded, attempt.Error, intent);
+                }
+                if (Environment.TickCount64 >= deadline)
+                {
+                    App.SmokeLog(current == IntPtr.Zero ? "startup: window disappeared" : "startup: window unresponsive");
+                    return MakeResult(false, false, "窗口尚未就绪，请稍后再试。", intent);
+                }
+                await Task.Delay(100, _lifetime.Token).ConfigureAwait(false);
+            }
+            return MakeResult(false, true, null, intent);
+#else
             var current = await Task.Run(() => FindWindow(entry, window), _lifetime.Token).ConfigureAwait(false);
             if (!_intents.IsCurrent(intent)) return MakeResult(false, true, null, intent);
             if (current == IntPtr.Zero)
@@ -380,6 +409,7 @@ public sealed class ExternalAppWindowService : IDisposable
 
             var attempt = await ActivateOnDispatcherAsync(entry, current, intent).ConfigureAwait(false);
             return MakeResult(attempt.Activated, attempt.Superseded, attempt.Error, intent);
+#endif
         }
         catch (OperationCanceledException)
         {
@@ -424,7 +454,11 @@ public sealed class ExternalAppWindowService : IDisposable
                 var fitted = await _layout.FitAsync(hwnd, viewport, () => IsCurrentIntent(intent) && Viewport == viewport);
                 if (!IsCurrentIntent(intent)) return new ActivationAttempt(false, true, null);
                 if (Viewport != viewport) continue;
-                if (!fitted) return new ActivationAttempt(false, false, "应用未能完整铺满工作区，请检查窗口大小或权限。");
+                if (!fitted)
+                {
+                    App.SmokeLog($"window fit failed: {_layout.LastFailure}");
+                    return new ActivationAttempt(false, false, "窗口暂时无法适配工作区。");
+                }
                 break;
             }
 #else
@@ -434,6 +468,10 @@ public sealed class ExternalAppWindowService : IDisposable
 #endif
             if (_disposed || !_intents.IsCurrent(intent)) return new ActivationAttempt(false, true, null);
 #if INTEGRATION
+#if FULL_DESKTOP
+            if (!IsWindowVisible(hwnd)) return new ActivationAttempt(false, false, "应用窗口已关闭。");
+            WindowReady?.Invoke();
+#endif
             // Request once. Cross-thread activation can complete after the call returns.
             SetForegroundWindow(hwnd);
             for (var i = 0; i <= 12; i++)
@@ -541,11 +579,28 @@ public sealed class ExternalAppWindowService : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var hwnd = await Task.Run(() => FindWindow(entry), cancellationToken).ConfigureAwait(false);
-            if (hwnd != IntPtr.Zero) return hwnd;
+            if (hwnd != IntPtr.Zero)
+            {
+#if FULL_DESKTOP
+                // Give a newly shown window one startup interval to hand off to its main frame.
+                await Task.Delay(120, cancellationToken).ConfigureAwait(false);
+#endif
+                return hwnd;
+            }
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
         return null;
     }
+
+#if FULL_DESKTOP
+    // WM_NULL on the background launch probe checks the UI message pump, not rendered content.
+    private static bool RespondsToMessages(IntPtr hwnd) =>
+        SendMessageTimeout(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 150, out _) != IntPtr.Zero;
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam,
+        IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+#endif
 
     private IntPtr FindWindow(ExternalAppEntry entry, IntPtr preferred = default, bool includeMinimized = true)
     {

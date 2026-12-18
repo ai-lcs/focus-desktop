@@ -19,6 +19,7 @@ internal static class AlphaChecks
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--startup-child"]) return LayoutChecks.RunStartupChild();
         // The test apphost doubles as a short-lived child. Never touch the shell.
         if (args is ["--watchdog", _, _, var id] && id.StartsWith("test-"))
         {
@@ -48,7 +49,16 @@ internal static class AlphaChecks
         app.Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(resources.ToString());
         app.Startup += async (_, _) =>
         {
-            try { await Run(Path.GetFullPath(args[0])).WaitAsync(TimeSpan.FromSeconds(90)); app.Shutdown(); }
+            try
+            {
+                if (args[0] == "--startup-layout")
+                {
+                    await LayoutChecks.CheckStartupLayoutAsync(Check);
+                    await LayoutChecks.CheckStartupChildAsync(Check);
+                }
+                else await Run(Path.GetFullPath(args[0])).WaitAsync(TimeSpan.FromSeconds(90));
+                app.Shutdown();
+            }
             catch (Exception ex) { Console.WriteLine(ex); app.Shutdown(1); }
         };
         return app.Run();

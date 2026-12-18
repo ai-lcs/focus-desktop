@@ -34,12 +34,24 @@ internal sealed class ExternalWindowLayout : IDisposable
 
     internal async Task<bool> FitAsync(IntPtr window, DesktopRect viewport, Func<bool>? current = null)
     {
+        LastFailure = "";
         if (GetWindow(window, 4) != IntPtr.Zero) return true; // Preserve owned dialogs.
+        if (current != null && !current()) return false;
         if (!Capture(window)) return Fail("placement unavailable");
 #if FULL_DESKTOP
         bool StillCurrent() => !_disposed && GetProp(window, _marker) == new IntPtr(1)
             && (current == null || current());
-        if (!StillCurrent()) return false;
+        // A successful asynchronous SetWindowPos only queues the request. Startup
+        // windows can ignore it, replace their frame or restore their saved size.
+        foreach (var timeout in new[] { 200, 400, 800, 1200 })
+        {
+            if (!StillCurrent()) return false;
+            if (GetWindow(window, 4) != IntPtr.Zero || !IsWindowEnabled(window))
+                return Fail("window changed owner or opened a dialog");
+            var fitted = await TryFitOnceAsync(window, viewport, timeout, StillCurrent);
+            if (fitted.HasValue) return fitted.Value;
+        }
+        return false;
 #else
         if (_fitted.Add(window))
         {
@@ -50,17 +62,30 @@ internal sealed class ExternalWindowLayout : IDisposable
             await Task.Delay(32);
         }
         if (GetProp(window, _marker) != new IntPtr(1)) return false;
+        return await TryFitOnceAsync(window, viewport, 600, () => GetProp(window, _marker) == new IntPtr(1)) == true;
 #endif
+    }
+
+    // Only a timeout is retryable. Never retry a denied move or an obsolete request.
+    private async Task<bool?> TryFitOnceAsync(IntPtr window, DesktopRect viewport, int timeout, Func<bool> stillCurrent)
+    {
+        LastFailure = "";
+        var started = Environment.TickCount64;
         if (IsZoomed(window) || IsIconic(window))
         {
 #if FULL_DESKTOP
             // SW_SHOWNOACTIVATE restores without requesting the foreground.
             if (!ShowWindowAsync(window, 4)) return Fail("restore denied");
             _fitted.Add(window);
-            for (var attempt = 0; attempt < 30 && (IsZoomed(window) || IsIconic(window)); attempt++)
+            while (IsZoomed(window) || IsIconic(window))
             {
                 await Task.Delay(16);
-                if (!StillCurrent()) return false;
+                if (!stillCurrent()) return false;
+                if (Environment.TickCount64 - started >= timeout)
+                {
+                    LastFailure = "restore not acknowledged";
+                    return null;
+                }
             }
 #else
             ShowWindowAsync(window, 9);
@@ -69,7 +94,7 @@ internal sealed class ExternalWindowLayout : IDisposable
 #endif
             if (GetProp(window, _marker) != new IntPtr(1) || IsZoomed(window) || IsIconic(window)) return Fail("restore not acknowledged");
         }
-        if (!GetWindowRect(window, out var rect)) return false;
+        if (!GetWindowRect(window, out var rect)) return Fail("window disappeared before sizing");
         var frame = rect;
         if (DwmGetWindowAttribute(window, 9, out Rect measured, Marshal.SizeOf<Rect>()) == 0) frame = measured;
 #if FULL_DESKTOP
@@ -83,17 +108,18 @@ internal sealed class ExternalWindowLayout : IDisposable
 #if FULL_DESKTOP
         _fitted.Add(window);
 #endif
-        for (var attempt = 0; attempt < 30; attempt++)
+        do
         {
-            if (GetProp(window, _marker) != new IntPtr(1)) return false;
+            if (!stillCurrent()) return false;
             if (DwmGetWindowAttribute(window, 9, out measured, Marshal.SizeOf<Rect>()) != 0
-                && !GetWindowRect(window, out measured)) return false;
+                && !GetWindowRect(window, out measured)) return Fail("window disappeared while sizing");
             if (MatchesViewport(measured, viewport)) return true;
             await Task.Delay(16);
-        }
+        } while (Environment.TickCount64 - started < timeout);
         var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         GetMonitorInfo(MonitorFromWindow(window, 2), ref monitor);
-        return Fail($"expected {viewport.Left},{viewport.Top},{viewport.Right},{viewport.Bottom}; actual {measured.Left},{measured.Top},{measured.Right},{measured.Bottom}; workBottom={monitor.Work.Bottom}; window {rect.Left},{rect.Top},{rect.Right},{rect.Bottom}");
+        LastFailure = $"expected {viewport.Left},{viewport.Top},{viewport.Right},{viewport.Bottom}; actual {measured.Left},{measured.Top},{measured.Right},{measured.Bottom}; workBottom={monitor.Work.Bottom}; window {rect.Left},{rect.Top},{rect.Right},{rect.Bottom}";
+        return null;
     }
 
     public void Dispose()
@@ -135,6 +161,7 @@ internal sealed class ExternalWindowLayout : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr hwnd, string name);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
