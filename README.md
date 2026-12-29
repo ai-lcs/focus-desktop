@@ -4,9 +4,9 @@
 
 [下载安装版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/FocusDesk-Setup-3.0.3.exe) · [下载便携版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/focus-desk-portable-3.0.3.zip) · [3.0.3 更新说明](docs/releases/v3.0.3.md) · [反馈问题](https://github.com/ai-lcs/focus-desktop/issues)
 
-[![《我只是想查个公式》开场动图，点击下载完整宣传片](docs/images/v3/film.webp)](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/Focus-Desk-3.0-v6.mp4)
+https://github.com/user-attachments/assets/38b6b4b2-7eca-43d0-aee3-504002449b22
 
-**[下载完整宣传片《我只是想查个公式》](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/Focus-Desk-3.0-v6.mp4)** · 80 秒 · 1080p / 60 fps · MP4 约 50 MB
+《我只是想查个公式》 · 80 秒 · [下载 1080p / 60 fps 原片](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/Focus-Desk-3.0-v6.mp4)
 
 ## 为什么做 Focus Desk
 
