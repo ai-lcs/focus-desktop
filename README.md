@@ -4,13 +4,15 @@
 
 [下载安装版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/FocusDesk-Setup-3.0.3.exe) · [下载便携版](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/focus-desk-portable-3.0.3.zip) · [3.0.3 更新说明](docs/releases/v3.0.3.md) · [反馈问题](https://github.com/ai-lcs/focus-desktop/issues)
 
-## 我只是想查个公式
+[![《我只是想查个公式》开场动图，点击下载完整宣传片](docs/images/v3/film.webp)](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/Focus-Desk-3.0-v6.mp4)
+
+**[下载完整宣传片《我只是想查个公式》](https://github.com/ai-lcs/focus-desktop/releases/download/v3.0.3/Focus-Desk-3.0-v6.mp4)** · 80 秒 · 1080p / 60 fps · MP4 约 50 MB
+
+## 为什么做 Focus Desk
 
 读讲义时碰到一个不懂的公式。刚打开浏览器，宿舍群就弹出一条消息。回完消息，顺手又看了几个视频。等切回讲义，已经忘了刚才读到哪一行。
 
 我做 Focus Desk，最初就是为了解决这种分心。我想在开始学习前，先决定这段时间里，桌面上要留下什么。
-
-![Focus Desk 首页，顶部是网页和学习文件，左侧是软件，右侧是计时器](docs/images/v3/home.png)
 
 ## 用它做完一道题
 
@@ -21,12 +23,14 @@
 3. **动手算。** 从左栏打开 VS Code，运行代码。想核对公式，点回刚才的讲义。写完记得在编辑器里保存。
 4. **回到首页打勾。** 想知道这道题花了多久，可以用自由计时。想给自己限定一段时间，就开番茄钟。
 
-![在独立标签中阅读 PDF 讲义](docs/images/v3/reading.png)
+![Focus Desk 首页，顶部是网页和学习文件，左侧是软件，右侧是计时器](docs/images/v3/home.png)
 
 顶栏网页可以左右拖动，左栏软件可以上下拖动。松手保存顺序，拖动时按 Esc 取消。首页和学习文件的位置固定。
 
 <details>
 <summary>支持哪些文件？能同时打开几个网站？</summary>
+
+![在独立标签中阅读 PDF 讲义](docs/images/v3/reading.png)
 
 「学习文件」支持搜索和预览 PDF、Markdown、TXT 和常见图片。文本首屏最多载入 4 MiB，全文预览上限为 16 MiB。最多同时打开 5 个网页标签，文件标签单独计算。
 
