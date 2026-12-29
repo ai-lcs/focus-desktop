@@ -63,6 +63,7 @@ public partial class SetupWizard
         SkipAppsButton.Content = "使用空软件栏并保存";
         ExternalAppsPicker.PrepareManager(_draft.ExternalApps ?? []);
         ExternalAppsPicker.PickerTitle.Text = "选择软件（可选）";
+        ExternalAppsPicker.PickerHint.Text = "勾选后可调整顺序，每个软件只能选择一个入口。专注时只能移除软件，添加请先退出，再打开「Focus Desk 设置」。";
     }
 
     private bool CheckDirectory(string folder)

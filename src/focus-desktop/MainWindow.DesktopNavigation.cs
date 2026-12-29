@@ -8,6 +8,7 @@ namespace focus_desktop;
 public partial class MainWindow
 {
     private DockWindow? _desktopDock;
+    private Window DialogOwner => _desktopDock != null && _softwareWindows?.HasSelectedWindow == true ? _desktopDock : this;
     internal bool DesktopNavigationDetached => _desktopDock != null;
 
     internal void ReportViewportFailure()

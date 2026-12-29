@@ -3,7 +3,7 @@
 #define AppNameZh "专注学习环境"
 #define AppExeName "focus-desktop.exe"
 #ifndef Version
-#define Version "3.0.0"
+#define Version "3.0.3"
 #endif
 #ifndef PayloadDir
 #define PayloadDir "payload"
@@ -56,10 +56,11 @@ Source: "dock-install.identity"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Comment: "{#AppNameZh}"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Comment: "{#AppNameZh}"
-Name: "{group}\{#AppName} 设置"; Filename: "{app}\{#AppExeName}"; Parameters: "--configure"; WorkingDir: "{app}"
+Name: "{app}\Tools\Configuration\{#AppName} 设置"; Filename: "{app}\{#AppExeName}"; Parameters: "--configure"; WorkingDir: "{app}"
 Name: "{group}\{#AppName} 恢复"; Filename: "{app}\{#AppExeName}"; Parameters: "--restore"; WorkingDir: "{app}"; Comment: "任务栏丢失/异常退出后双击恢复"
 
 [InstallDelete]
+Type: files; Name: "{autoprograms}\{#AppName}\{#AppName} 设置.lnk"
 Type: files; Name: "{autodesktop}\Focus Desk Dock.lnk"
 Type: files; Name: "{autoprograms}\Focus Desk Dock\Focus Desk Dock.lnk"
 Type: files; Name: "{autoprograms}\Focus Desk Dock\Focus Desk Dock 恢复.lnk"

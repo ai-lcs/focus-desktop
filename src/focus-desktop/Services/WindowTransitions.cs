@@ -25,6 +25,12 @@ internal static class WindowTransitions
         };
     }
 
+    internal static void RoundCorners(Window window)
+    {
+        var round = 2;
+        DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, 33, ref round, sizeof(int));
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 }

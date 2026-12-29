@@ -21,9 +21,9 @@ public sealed class PomodoroService
     public int CompletedCycles { get; private set; }
     public int CurrentPhaseMinutes { get; private set; }
     public bool IsRunning { get; private set; }
-    public bool HardWanted { get; private set; }
-    public bool HardLocked => HardWanted && CurrentPhase == Phase.Work;
-    public bool BlocksExit => HardLocked && !_preview;
+    public bool ForcedWanted { get; private set; }
+    public bool ForcedLocked => ForcedWanted && CurrentPhase == Phase.Work;
+    public bool BlocksExit => ForcedLocked && !_preview;
 
     public event Action? Changed;
     public event Action? Tick;
@@ -31,8 +31,8 @@ public sealed class PomodoroService
 
     public void LoadConfig(AppSettings cfg)
     {
-        if (HardLocked) return;
-        if (!HardWanted && cfg.PomodoroWorkMinutes is int w and > 0 and <= 180) WorkMinutes = w;
+        if (ForcedLocked) return;
+        if (!ForcedWanted && cfg.PomodoroWorkMinutes is int w and > 0 and <= 180) WorkMinutes = w;
         if (cfg.PomodoroShortBreakMinutes is int s and > 0 and <= 60) ShortBreakMinutes = s;
         if (cfg.PomodoroLongBreakMinutes is int l and > 0 and <= 120) LongBreakMinutes = l;
         if (cfg.PomodoroCyclesUntilLong is int c and > 0 and <= 12) CyclesUntilLong = c;
@@ -43,9 +43,9 @@ public sealed class PomodoroService
     {
         if (_preview == preview || BlocksExit) return;
         _preview = preview;
-        if (!preview && HardWanted)
+        if (!preview && ForcedWanted)
         {
-            HardWanted = false;
+            ForcedWanted = false;
             Reset();
         }
     }
@@ -53,10 +53,10 @@ public sealed class PomodoroService
     internal void RecoverToPreview()
     {
         _preview = true;
-        var cancel = HardWanted;
-        HardWanted = false;
+        var cancel = ForcedWanted;
+        ForcedWanted = false;
         if (cancel) SetIdle();
-        HardFocus.Release();
+        ForcedFocus.Release();
         if (cancel) Changed?.Invoke();
     }
 
@@ -67,11 +67,11 @@ public sealed class PomodoroService
         Reset();
     }
 
-    public void ToggleHardFocus()
+    public void ToggleForcedFocus()
     {
-        if (HardLocked) return;
-        HardWanted = !HardWanted;
-        if (HardWanted) WorkMinutes = 30;
+        if (ForcedLocked) return;
+        ForcedWanted = !ForcedWanted;
+        if (ForcedWanted) WorkMinutes = 30;
         Reset();
     }
 
@@ -83,7 +83,7 @@ public sealed class PomodoroService
 
     public void Pause()
     {
-        if (!IsRunning || HardLocked) return;
+        if (!IsRunning || ForcedLocked) return;
         _pausedRemaining = Remaining();
         if (_pausedRemaining == TimeSpan.Zero) { AdvancePhase(); return; }
         IsRunning = false;
@@ -100,7 +100,7 @@ public sealed class PomodoroService
 
     public void Reset()
     {
-        if (HardLocked) return;
+        if (ForcedLocked) return;
         SetIdle();
         Changed?.Invoke();
     }
@@ -115,7 +115,7 @@ public sealed class PomodoroService
 
     public void Skip()
     {
-        if (CurrentPhase != Phase.Idle && !HardLocked) AdvancePhase();
+        if (CurrentPhase != Phase.Idle && !ForcedLocked) AdvancePhase();
     }
 
     public TimeSpan Remaining()
@@ -128,7 +128,7 @@ public sealed class PomodoroService
     private void BeginPhase(Phase phase)
     {
         var release = BlocksExit;
-        if (phase != Phase.Work) HardWanted = false;
+        if (phase != Phase.Work) ForcedWanted = false;
         CurrentPhase = phase;
         CurrentPhaseMinutes = phase switch
         {
@@ -138,8 +138,8 @@ public sealed class PomodoroService
         };
         _deadline = _now() + TimeSpan.FromMinutes(CurrentPhaseMinutes);
         IsRunning = true;
-        if (BlocksExit) HardFocus.Enable(true);
-        else if (release) HardFocus.Release();
+        if (BlocksExit) ForcedFocus.Enable(true);
+        else if (release) ForcedFocus.Release();
         Changed?.Invoke();
     }
 

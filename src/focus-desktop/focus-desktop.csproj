@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>focus-desktop</AssemblyName>
     <RootNamespace>focus_desktop</RootNamespace>
-    <Version>3.0.0</Version>
+    <Version>3.0.3</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\focus.ico</ApplicationIcon>
     <!-- portable.flag 存在时使用程序旁的数据目录，否则沿用已安装版配置。 -->
@@ -17,8 +17,8 @@
     <Product>Focus Desk</Product>
     <Description>专注学习环境（Soft Kiosk）：白名单浏览器 + 学习文件 + 番茄钟</Description>
     <Copyright>MIT License</Copyright>
-    <AssemblyVersion>3.0.0.0</AssemblyVersion>
-    <FileVersion>3.0.0.0</FileVersion>
+    <AssemblyVersion>3.0.3.0</AssemblyVersion>
+    <FileVersion>3.0.3.0</FileVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(FocusPreview)' == 'Backend' or '$(FocusPreview)' == 'A2' or '$(FocusPreview)' == 'Integration'">

@@ -38,7 +38,7 @@ public sealed class FocusSession
 
     public FocusSnapshot Snapshot() => new(FreeStarted, FreeRunning, FreeElapsed,
         Pomodoro.CurrentPhase, Pomodoro.IsRunning, Pomodoro.Remaining(), Pomodoro.CurrentPhaseMinutes,
-        Pomodoro.WorkMinutes, Pomodoro.CompletedCycles, Pomodoro.HardWanted, Pomodoro.HardLocked,
+        Pomodoro.WorkMinutes, Pomodoro.CompletedCycles, Pomodoro.ForcedWanted, Pomodoro.ForcedLocked,
         Pomodoro.BlocksExit);
 
     // Windows 中断时间单位为 100ns，包含睡眠/休眠，不受系统日期时间调整影响。
@@ -55,4 +55,4 @@ public sealed class FocusSession
 public readonly record struct FocusSnapshot(
     bool FreeStarted, bool FreeRunning, TimeSpan FreeElapsed,
     PomodoroService.Phase Phase, bool IsRunning, TimeSpan Remaining, int CurrentPhaseMinutes,
-    int WorkMinutes, int CompletedCycles, bool HardWanted, bool HardLocked, bool BlocksExit);
+    int WorkMinutes, int CompletedCycles, bool ForcedWanted, bool ForcedLocked, bool BlocksExit);

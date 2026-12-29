@@ -12,7 +12,7 @@ namespace focus_desktop;
 /// 番茄钟卡片（v0.5.4 最终定稿）。
 ///
 /// 结构与行为（全部为用户 2026-08-31 逐轮验收的最终形态）：
-/// - 顶部居中「硬性专注」iOS 式滑块开关：开启=金轨道+白滑块右移；开始前可点关；
+/// - 顶部居中「强制专注」iOS 式滑块开关：开启=金轨道+白滑块右移；开始前可点关；
 ///   按了开始后锁定不可取消；专注段跑完进休息自动关。
 ///   开启时把时长拨到 30 分钟（开始前可改）。
 /// - 圆环：从 12 点钟顺时针扫剩余比例的进度弧（修正后的终点数学），9px 圆头；
@@ -21,8 +21,8 @@ namespace focus_desktop;
 /// - 时长选择：Grid 五行等分列，高亮 Border 填满单元格（2px 内缩、圆角 7），
 ///   高亮块永远与格子对齐、间距均匀；各段 Button 用最小模板（禁用态=原样变暗，
 ///   无 WPF 默认 chrome 灰块）。
-/// - 操作：主按钮（开始/暂停/继续，青绿药丸）+ 重置（幽灵；硬性专注开启后置暗禁点）。
-/// - 硬性专注工作段进行中：时长选择整组禁点（IsEnabled=false + Opacity 0.45）。
+/// - 操作：主按钮（开始/暂停/继续，青绿药丸）+ 重置（幽灵；强制专注开启后置暗禁点）。
+/// - 强制专注工作段进行中：时长选择整组禁点（IsEnabled=false + Opacity 0.45）。
 /// 全部按钮均为自定义最小模板——消灭了两类默认 chrome 泄漏：
 /// ① 默认按钮浅蓝渐变通栏横条；② 禁用态灰色块。
 /// </summary>
@@ -61,8 +61,8 @@ public class PomodoroControl : System.Windows.Controls.UserControl
 
     private readonly Dictionary<int, Button> _modeBtns = new();
     private Button _btnStart = null!, _btnPause = null!, _btnReset = null!;
-    private Button _hardToggle = null!;
-    private Border _hardTrack = null!, _hardThumb = null!;
+    private Button _forcedToggle = null!;
+    private Border _forcedTrack = null!, _forcedThumb = null!;
 #if INTEGRATION
     // The integrated home keeps the session but replaces the entire card with WebView2.
     public PomodoroControl() => Session = new FocusSession();
@@ -100,8 +100,8 @@ public class PomodoroControl : System.Windows.Controls.UserControl
 
         var root = new StackPanel();
 
-        // ── 顶部：硬性专注滑块开关（居中）──
-        root.Children.Add(BuildHardToggle());
+        // ── 顶部：强制专注滑块开关（居中）──
+        root.Children.Add(BuildForcedToggle());
 
         // ── 圆环 ──
         _ringCanvas.HorizontalAlignment = HorizontalAlignment.Center;
@@ -142,10 +142,10 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         Content = root;
     }
 
-    /// <summary>硬性专注行：标签 + iOS 式滑块开关。开始前可开关；开始后锁死；跑完自动关。</summary>
-    private UIElement BuildHardToggle()
+    /// <summary>强制专注行：标签 + iOS 式滑块开关。开始前可开关；开始后锁死；跑完自动关。</summary>
+    private UIElement BuildForcedToggle()
     {
-        _hardToggle = new Button
+        _forcedToggle = new Button
         {
             Cursor = System.Windows.Input.Cursors.Hand,
             Background = Brushes.Transparent,
@@ -156,7 +156,7 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         };
         // 最小模板（仅 ContentPresenter）：防默认 chrome 通栏浅蓝渐变
         var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
-        _hardToggle.Template = new System.Windows.Controls.ControlTemplate(typeof(Button))
+        _forcedToggle.Template = new System.Windows.Controls.ControlTemplate(typeof(Button))
         {
             VisualTree = cpFactory,
         };
@@ -164,14 +164,14 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         var label = new TextBlock
         {
-            Text = "硬性专注",
+            Text = "强制专注",
             FontSize = 12.5,
             Foreground = SubText,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0),
         };
         // 滑块开关：轨道 40x22 + 白色圆头 18x18，位置由 Redraw 按状态设置
-        _hardTrack = new Border
+        _forcedTrack = new Border
         {
             Width = 40,
             Height = 22,
@@ -179,7 +179,7 @@ public class PomodoroControl : System.Windows.Controls.UserControl
             Background = new SolidColorBrush(SwmColor.FromRgb(0x3A, 0x3F, 0x46)),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _hardThumb = new Border
+        _forcedThumb = new Border
         {
             Width = 18,
             Height = 18,
@@ -189,14 +189,14 @@ public class PomodoroControl : System.Windows.Controls.UserControl
             Margin = new Thickness(2, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _hardTrack.Child = _hardThumb;
+        _forcedTrack.Child = _forcedThumb;
         row.Children.Add(label);
-        row.Children.Add(_hardTrack);
+        row.Children.Add(_forcedTrack);
         row.HorizontalAlignment = HorizontalAlignment.Center;
-        _hardToggle.Content = row;
-        System.Windows.Automation.AutomationProperties.SetAutomationId(_hardToggle, "HardFocusToggle");
-        _hardToggle.Click += (_, _) => ToggleHardFocus();
-        return WrapCentered(_hardToggle);
+        _forcedToggle.Content = row;
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_forcedToggle, "ForcedFocusToggle");
+        _forcedToggle.Click += (_, _) => ToggleForcedFocus();
+        return WrapCentered(_forcedToggle);
     }
 
     /// <summary>时长分段选择：5 个等宽按钮（Width=60 固定、Margin 2 匀距）横排，叠加层丢弃——
@@ -301,7 +301,7 @@ public class PomodoroControl : System.Windows.Controls.UserControl
 
     private void SetMode(int minutes) => _svc.SetMode(minutes);
     private void Start() => _svc.Start();
-    private void ToggleHardFocus() => _svc.ToggleHardFocus();
+    private void ToggleForcedFocus() => _svc.ToggleForcedFocus();
     private void Reset() => _svc.Reset();
 
     private void Pause()
@@ -338,26 +338,26 @@ public class PomodoroControl : System.Windows.Controls.UserControl
         _btnPause.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         _btnReset.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
 
-        // 硬性专注：iOS 式开关视觉（开=金轨道+滑块右移）；工作段进行中禁止中断
-        _hardToggle.IsEnabled = _btnPause.IsEnabled = _btnReset.IsEnabled = !state.HardLocked;
-        _btnPause.Opacity = _btnReset.Opacity = state.HardLocked ? 0.45 : 1;
-        if (state.HardWanted)
+        // 强制专注：iOS 式开关视觉（开=金轨道+滑块右移）；工作段进行中禁止中断
+        _forcedToggle.IsEnabled = _btnPause.IsEnabled = _btnReset.IsEnabled = !state.ForcedLocked;
+        _btnPause.Opacity = _btnReset.Opacity = state.ForcedLocked ? 0.45 : 1;
+        if (state.ForcedWanted)
         {
-            _hardTrack.Background = Gold;
-            _hardThumb.HorizontalAlignment = HorizontalAlignment.Right;
-            _hardThumb.Margin = new Thickness(0, 0, 2, 0);
+            _forcedTrack.Background = Gold;
+            _forcedThumb.HorizontalAlignment = HorizontalAlignment.Right;
+            _forcedThumb.Margin = new Thickness(0, 0, 2, 0);
         }
         else
         {
-            _hardTrack.Background = new SolidColorBrush(SwmColor.FromRgb(0x3A, 0x3F, 0x46));
-            _hardThumb.HorizontalAlignment = HorizontalAlignment.Left;
-            _hardThumb.Margin = new Thickness(2, 0, 0, 0);
+            _forcedTrack.Background = new SolidColorBrush(SwmColor.FromRgb(0x3A, 0x3F, 0x46));
+            _forcedThumb.HorizontalAlignment = HorizontalAlignment.Left;
+            _forcedThumb.Margin = new Thickness(2, 0, 0, 0);
         }
-        // 硬性专注工作段进行中：时长选择整组禁点（开始后不可更改）
+        // 强制专注工作段进行中：时长选择整组禁点（开始后不可更改）
         foreach (var (_, b) in _modeBtns)
         {
-            b.IsEnabled = !state.HardLocked;
-            b.Opacity = state.HardLocked ? 0.45 : 1;
+            b.IsEnabled = !state.ForcedLocked;
+            b.Opacity = state.ForcedLocked ? 0.45 : 1;
         }
 
         StyleModeButtons();

@@ -164,6 +164,38 @@ public sealed class ExternalAppWindowService : IDisposable
     private long _refitting;
     internal event Action? RefitFailed;
 
+    internal bool HasSelectedWindow => _selectedWindow != IntPtr.Zero;
+    internal bool ExternalRequested => _externalRequested;
+
+    internal void RestoreSelectedWindow()
+    {
+        var hwnd = _selectedWindow;
+        if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) && !IsIconic(hwnd))
+            SetForegroundWindow(hwnd);
+    }
+
+    internal bool RemoveEntry(string id)
+    {
+        lock (_windowStateGate)
+        {
+            Interlocked.Increment(ref _foregroundEventVersion);
+            _entries = _entries.Where(e => e.Id != id).ToArray();
+            _recentWindows.Remove(id);
+            _startupUntil.Remove(id);
+            bool selected = _requestedEntry == id || (_selectedWindow != IntPtr.Zero && _activeEntryId == id);
+            if (selected) CancelRequests();
+            if (_activeEntryId == id)
+            {
+                _activeEntryId = null;
+                _activeOwnerChain.Clear();
+                _activeWindowRevision++;
+            }
+            _knownWindows.IntersectWith(_activeOwnerChain);
+            PublishKnownWindowsLocked();
+            return selected;
+        }
+    }
+
     internal Task<bool> UpdateViewportAsync(DesktopRect viewport)
     {
         Viewport = viewport;
@@ -345,6 +377,9 @@ public sealed class ExternalAppWindowService : IDisposable
     public async Task<ExternalWindowSwitchResult> ActivateAsync(ExternalAppEntry entry, long intent)
     {
         if (_disposed) return MakeResult(false, true, null, intent);
+#if FULL_DESKTOP
+        if (!_entries.Any(e => e.Id == entry.Id)) return MakeResult(false, true, null, intent);
+#endif
         if (IsFocusDeskExecutable(entry.ExecutablePath))
             return MakeResult(false, false, "不能把 Focus Desk 自身作为外部应用启动。", intent);
 
@@ -616,6 +651,9 @@ public sealed class ExternalAppWindowService : IDisposable
     private async Task<IntPtr?> ProbeLaunchAsync(ExternalAppEntry entry, CancellationToken cancellationToken)
     {
 #endif
+#if FULL_DESKTOP
+        if (!_entries.Any(e => e.Id == entry.Id)) return null;
+#endif
         using var launched = await Task.Run(() => ExternalAppCatalog.Launch(entry), cancellationToken).ConfigureAwait(false);
 
         // Retain the shared launch while a slow application starts, so another
@@ -624,6 +662,9 @@ public sealed class ExternalAppWindowService : IDisposable
         while (DateTime.UtcNow < stopAt)
         {
             cancellationToken.ThrowIfCancellationRequested();
+#if FULL_DESKTOP
+            if (!_entries.Any(e => e.Id == entry.Id)) return null;
+#endif
             var hwnd = await Task.Run(() => FindWindow(entry), cancellationToken).ConfigureAwait(false);
             if (hwnd != IntPtr.Zero)
             {
@@ -666,6 +707,7 @@ public sealed class ExternalAppWindowService : IDisposable
         // A newer document or dialog may have become active during the launch probe.
         lock (_windowStateGate)
         {
+            if (!_entries.Any(e => e.Id == entry.Id)) return IntPtr.Zero;
             if (_recentWindows.TryGetValue(entry.Id, out var latest)
                 && (recent == IntPtr.Zero || latest == GetForegroundWindow()))
                 recent = latest;
@@ -718,6 +760,9 @@ public sealed class ExternalAppWindowService : IDisposable
         lock (_windowStateGate)
         {
             if (_disposed) return IntPtr.Zero;
+#if FULL_DESKTOP
+            if (!_entries.Any(e => e.Id == entry.Id)) return IntPtr.Zero;
+#endif
             foreach (var handle in chosen.Chain) _knownWindows.Add(handle);
             PublishKnownWindowsLocked();
         }
@@ -1067,6 +1112,9 @@ public sealed class ExternalAppWindowService : IDisposable
         lock (_windowStateGate)
         {
             if (_disposed) return false;
+#if FULL_DESKTOP
+            if (!_entries.Any(e => e.Id == entry.Id)) return false;
+#endif
 #if INTEGRATION
             if (GetForegroundWindow() != hwnd || IsIconic(hwnd)) return false;
 #endif

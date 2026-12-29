@@ -26,7 +26,7 @@ internal static class PomodoroRegression
                 CheckCycle(preview, longBreak);
             CheckSession();
             CheckExitDialog();
-            Console.WriteLine("PASS four Hard Focus scenarios and independent session timing");
+            Console.WriteLine("PASS four Forced Focus scenarios and independent session timing");
             return 0;
         }
         catch (Exception ex)
@@ -34,7 +34,7 @@ internal static class PomodoroRegression
             Console.Error.WriteLine(ex);
             return 1;
         }
-        finally { HardFocus.Release(); }
+        finally { ForcedFocus.Release(); }
     }
 
     private static void CheckCycle(bool preview, bool longBreak)
@@ -47,7 +47,7 @@ internal static class PomodoroRegression
         var service = session.Pomodoro;
         T Field<T>(string name) => (T)typeof(PomodoroControl).GetField(name, Private)!.GetValue(control)!;
         var pause = Field<Button>("_btnPause");
-        var toggle = Field<Button>("_hardToggle");
+        var toggle = Field<Button>("_forcedToggle");
         var reset = Field<Button>("_btnReset");
         var modes = Field<Dictionary<int, Button>>("_modeBtns");
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -59,37 +59,37 @@ internal static class PomodoroRegression
         control.SetPreviewMode(preview);
         control.LoadConfig(new AppSettings { PomodoroCyclesUntilLong = longBreak ? 1 : 4 });
         Click(toggle);
-        Check(service.WorkMinutes == 30 && service.HardWanted && !HardFocus.Active, "selection must not block exit");
+        Check(service.WorkMinutes == 30 && service.ForcedWanted && !ForcedFocus.Active, "selection must not block exit");
         service.Skip();
         service.Resume();
-        Check(service.CurrentPhase == PomodoroService.Phase.Idle && !HardFocus.Active, "only explicit start can lock");
+        Check(service.CurrentPhase == PomodoroService.Phase.Idle && !ForcedFocus.Active, "only explicit start can lock");
         Click(toggle);
-        Check(!service.HardWanted && !HardFocus.Active, "selection must be cancellable");
+        Check(!service.ForcedWanted && !ForcedFocus.Active, "selection must be cancellable");
         Click(toggle);
         Click(modes[15]);
-        Check(service.WorkMinutes == 15 && !HardFocus.Active, "duration adjustable before Start");
+        Check(service.WorkMinutes == 15 && !ForcedFocus.Active, "duration adjustable before Start");
         Click(Field<Button>("_btnStart"));
-        Check(HardFocus.Active == !preview && !HardFocus.BlocksExitInput(true), "exit enforcement only after formal start");
+        Check(ForcedFocus.Active == !preview && !ForcedFocus.BlocksExitInput(true), "exit enforcement only after formal start");
         Check(!pause.IsEnabled && pause.Opacity < 1 && !reset.IsEnabled && !toggle.IsEnabled &&
-              !modes[25].IsEnabled, "controls disabled during Hard Focus work");
+              !modes[25].IsEnabled, "controls disabled during Forced Focus work");
         Click(pause);
         Click(toggle);
         Click(reset);
         Click(modes[25]);
         service.Skip();
         control.LoadConfig(new AppSettings { PomodoroWorkMinutes = 1, PomodoroShortBreakMinutes = 1, PomodoroCyclesUntilLong = longBreak ? 4 : 1 });
-        Check(service.IsRunning && service.HardLocked && service.WorkMinutes == 15, "commands and settings cannot bypass lock");
+        Check(service.IsRunning && service.ForcedLocked && service.WorkMinutes == 15, "commands and settings cannot bypass lock");
         clock.Elapsed += TimeSpan.FromMinutes(15) - TimeSpan.FromTicks(1);
         session.Tick();
-        Check(service.HardLocked && HardFocus.Active == !preview && reminders == 0, "lock holds until deadline");
+        Check(service.ForcedLocked && ForcedFocus.Active == !preview && reminders == 0, "lock holds until deadline");
         clock.Elapsed += TimeSpan.FromTicks(1);
         if (longBreak) clock.Elapsed += TimeSpan.FromHours(8);
         session.Tick();
         session.Tick();
         Check(service.CurrentPhase == (longBreak ? PomodoroService.Phase.LongBreak : PomodoroService.Phase.ShortBreak), "work must advance to the expected break");
-        Check(!HardFocus.Active && !service.HardWanted && reminders == 1, "release and remind exactly once");
+        Check(!ForcedFocus.Active && !service.ForcedWanted && reminders == 1, "release and remind exactly once");
         Check(service.Remaining().TotalMinutes == (longBreak ? 15 : 5), "full break even after sleep and blocked settings change");
-        Check(pause.IsEnabled && pause.Opacity == 1 && reset.IsEnabled && toggle.IsEnabled, "controls enabled after Hard Focus completes");
+        Check(pause.IsEnabled && pause.Opacity == 1 && reset.IsEnabled && toggle.IsEnabled, "controls enabled after Forced Focus completes");
         Click(pause);
         Check(!service.IsRunning && (string)pause.Content == "继续", "break must pause through the button");
         Click(pause);
@@ -102,7 +102,7 @@ internal static class PomodoroRegression
         Click(pause);
         Check(service.IsRunning, "next ordinary work must resume through the button");
         Click(reset);
-        Check(!service.IsRunning && !service.HardLocked, "ordinary reset");
+        Check(!service.IsRunning && !service.ForcedLocked, "ordinary reset");
         Console.WriteLine($"PASS preview={preview}, longBreak={longBreak}: selection, lock, completion, break and work pause/resume");
     }
 
@@ -112,7 +112,7 @@ internal static class PomodoroRegression
         app.Resources["NavBtn"] = new Style(typeof(Button));
         var clock = new TestClock();
         var session = new FocusSession(clock);
-        session.Pomodoro.ToggleHardFocus();
+        session.Pomodoro.ToggleForcedFocus();
         session.Pomodoro.Start();
         var dialog = new ExitWindow("test");
         try
@@ -173,10 +173,10 @@ internal static class PomodoroRegression
         session.Tick();
         Check(service.CurrentPhase == PomodoroService.Phase.Work && count == 1, "break completion must not repeat work reminder");
         service.SetPreviewMode(true);
-        service.ToggleHardFocus();
+        service.ToggleForcedFocus();
         service.Start();
         service.SetPreviewMode(false);
-        Check(!HardFocus.Active && !service.HardWanted && !service.IsRunning, "preview selection must not become a real lock");
+        Check(!ForcedFocus.Active && !service.ForcedWanted && !service.IsRunning, "preview selection must not become a real lock");
         var production = new FocusSession();
         production.ToggleFree();
         Check(production.FreeElapsed >= TimeSpan.Zero, "Windows interrupt time is available");

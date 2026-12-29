@@ -35,6 +35,10 @@ internal static class LayoutChecks
             var find = typeof(ExternalAppWindowService).GetMethod("FindWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var selected = (IntPtr)find.Invoke(service, [entry, parent, true])!;
             check(selected == child, "nested confirmation preferred over disabled parent");
+            var request = service.BeginIntent(entry.Id);
+            check(service.RemoveEntry(entry.Id) && !service.IsCurrentIntent(request) &&
+                (IntPtr)find.Invoke(service, [entry, child, true])! == IntPtr.Zero,
+                "removed software cannot regain window access through a stale request");
             using var layout = new ExternalWindowLayout();
             var area = new DesktopRect(50, 50, 900, 600);
             var before = confirmation.RestoreBounds;

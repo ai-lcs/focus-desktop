@@ -74,7 +74,7 @@ public partial class App : System.Windows.Application
         // An unrecognized switch must never fall through to automatic desktop takeover.
         if (!AppOptions.IsProductLaunch(e.Args))
         {
-            WpfMessageBox.Show("请使用「Focus Desk 3.0 设置」修改配置，或用「恢复桌面」处理上次会话。", "Focus Desk");
+            WpfMessageBox.Show($"请使用「恢复桌面」处理上次会话。完整设置位于\n{Paths.SettingsShortcut}", "Focus Desk");
             Shutdown(2);
             return;
         }
@@ -199,6 +199,9 @@ public partial class App : System.Windows.Application
             SmokeLog("startup: interrupted session recovered");
         }
 
+        try { ExternalAppCatalog.EnsurePortableSettingsShortcut(); }
+        catch (Exception ex) { CrashReporter.Write(ex, "settings-shortcut"); }
+
         _focus = new FocusModeService();
         var settings = AppSettings.LoadOrDefault(out var configStatus);
         try
@@ -211,7 +214,7 @@ public partial class App : System.Windows.Application
                     : "无法读取配置文件或软件名单。请先尝试恢复备份。";
                 if (!_options.Configure)
                 {
-                    WpfMessageBox.Show($"{reason}\n\n{Paths.ConfigFile}\n\n也可以从开始菜单打开「Focus Desk 3.0 设置」备份并重新配置。",
+                    WpfMessageBox.Show($"{reason}\n\n{Paths.ConfigFile}\n\n如需备份并重新配置，请打开\n{Paths.SettingsShortcut}",
                         "Focus Desk 配置异常", WpfMessageBoxButton.OK, WpfMessageBoxImage.Warning);
                     Shutdown(1);
                     return;

@@ -69,7 +69,7 @@ public static class ExternalAppCatalog
 
 #if INTEGRATION
 #if FULL_DESKTOP
-        const string reselect = "请退出后使用 --configure 重新选择软件。";
+        const string reselect = "请退出后通过「Focus Desk 设置」重新选择软件。";
 #else
         const string reselect = "请在「设置 → 软件管理」中重新选择。";
 #endif
@@ -449,6 +449,29 @@ public static class ExternalAppCatalog
             if (propertyStore != null && Marshal.IsComObject(propertyStore)) Marshal.ReleaseComObject(propertyStore);
             Marshal.Release(propertyStorePointer);
         }
+    }
+
+    internal static void EnsurePortableSettingsShortcut()
+    {
+        if (!File.Exists(Path.Combine(Paths.BaseDir, "portable.flag"))) return;
+        var path = Paths.SettingsShortcut;
+        var exe = Environment.ProcessPath!;
+        if (File.Exists(path))
+        {
+            var current = ReadShortcutFields(path);
+            if (string.Equals(current.TargetPath, exe, StringComparison.OrdinalIgnoreCase) && current.Arguments == "--configure") return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var instance = Activator.CreateInstance(Type.GetTypeFromCLSID(ShellLinkClassId, true)!)!;
+        try
+        {
+            var link = (IShellLinkW)instance;
+            link.SetPath(exe);
+            link.SetArguments("--configure");
+            link.SetWorkingDirectory(Paths.BaseDir);
+            ((IPersistFile)instance).Save(path, true);
+        }
+        finally { Marshal.ReleaseComObject(instance); }
     }
 
     private static (string? TargetPath, string? Arguments, string? WorkingDirectory) ReadShortcutFields(string shortcutPath)

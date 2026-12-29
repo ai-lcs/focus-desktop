@@ -55,8 +55,8 @@ public partial class MainWindow
         {
             CrashReporter.Write(ex, "tab-recovery");
             if (_closed || tab.Id != _activeTab) return;
-            ActivateTab("home");
-            ShowBlocked("页面恢复失败，请重新点击标签页");
+            tab.ContentState = WebTabService.FirstLoad.Failed;
+            DisplayTab(tab);
         };
         _hostPanel = new System.Windows.Forms.Panel { Dock = System.Windows.Forms.DockStyle.Fill,
             BackColor = System.Drawing.Color.FromArgb(8, 28, 45) };
@@ -94,6 +94,7 @@ public partial class MainWindow
         MainLayout.Children.Add(_bars.Sidebar);
         MainLayout.Children.Add(_fileStrip);
         _softwareEntries = cfg.ExternalApps?.OrderBy(x => x.Order).ToArray() ?? [];
+        _bars.SetAppIcons(_softwareEntries);
         _web.ViewCreated += TrackSiteIcon;
         _web.ViewCreated += TrackFirstLoad;
         RegisterNavigationSites();
@@ -148,6 +149,11 @@ public partial class MainWindow
             data = _appearance.OpenPhoto(uri);
             mime = _appearance.PhotoMimeType;
         }
+        else if (path.StartsWith("app-icon/", StringComparison.Ordinal))
+        {
+            data = _bars.OpenAppIcon(Uri.UnescapeDataString(path[9..]));
+            mime = "image/png";
+        }
         else if (HomeResources.ContainsKey(path))
         {
             mime = Path.GetExtension(path) switch
@@ -160,7 +166,7 @@ public partial class MainWindow
             if (path == "index.html")
             {
                 using var reader = new StreamReader(data);
-                var html = reader.ReadToEnd().Replace("<body class=\"A\">", "<body class=\"A native integrated\">")
+                var html = reader.ReadToEnd().Replace("<body class=\"A\">", "<body class=\"A native integrated\" data-loading>")
                     .Replace("preview/mock.js", "js/home.js")
                     .Replace("<script src=\"preview/native.js\"></script>", "");
                 data = new MemoryStream(Encoding.UTF8.GetBytes(html));
@@ -245,13 +251,7 @@ public partial class MainWindow
             if (_homeView != view) return;
             StartupProbe.Mark("controller");
             var core = view.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.AreDefaultContextMenusEnabled = false;
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.IsZoomControlEnabled = false;
-            core.NewWindowRequested += (_, e) => e.Handled = true;
-            core.DownloadStarting += (_, e) => e.Cancel = true;
-            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            ConfigureLocalView(core, env);
             bool navigating = false;
             core.NavigationStarting += (_, e) =>
             {
@@ -259,11 +259,6 @@ public partial class MainWindow
                 if (!e.Cancel) navigating = true;
                 else if (view == _homeView && e.Uri == HomePage)
                     Dispatcher.InvokeAsync(async () => { if (view == _homeView) await LoadHomeAsync(); });
-            };
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += (_, e) =>
-            {
-                if (view == _homeView) Respond(env, e);
             };
             core.WebMessageReceived += (_, e) =>
             {
@@ -290,6 +285,19 @@ public partial class MainWindow
             CrashReporter.Write(ex, "home-load");
             HomeFailed(ex is TimeoutException ? "首页加载超时" : ex.Message);
         }
+    }
+
+    private void ConfigureLocalView(CoreWebView2 core, CoreWebView2Environment env)
+    {
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsZoomControlEnabled = false;
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
+        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) => Respond(env, e);
     }
 
     private void ReleaseHomeView()
@@ -335,7 +343,15 @@ public partial class MainWindow
 
     private void OpenHomeSettings()
     {
+#if FULL_DESKTOP
+        if (_activeTab != "home" || _softwareWindows?.HasSelectedWindow == true)
+        {
+            ShowSettingsDialog();
+            return;
+        }
+#else
         ActivateTab("home");
+#endif
         if (_homeReady) PostHome(new { type = "settings" });
         else _settingsPending = true;
     }
@@ -372,11 +388,12 @@ public partial class MainWindow
         {
             type = "snapshot", version = ++_version, ack = _ack,
             freeSeconds, s.FreeStarted, s.FreeRunning, phase, running = p.IsRunning,
-            hard = s.HardWanted, locked = s.HardLocked, remaining, duration, work = p.WorkMinutes,
+            forced = s.ForcedWanted, locked = s.ForcedLocked, remaining, duration, work = p.WorkMinutes,
             shortBreak = p.ShortBreakMinutes, longBreak = p.LongBreakMinutes, cycles = p.CyclesUntilLong,
             round = p.CompletedCycles, quote = FocusQuote.Text, goal = _goal, done = _goalDone,
 #if FULL_DESKTOP
             configureOnly = true, preparing = !_focus.IsActive,
+            settings = !_homeReady ? SettingsInfo() : null,
 #endif
             appearance = _appearance.Snapshot()
         });
@@ -400,6 +417,9 @@ public partial class MainWindow
                 if (image == null || !image.StartsWith(prefix, StringComparison.Ordinal) || image.Length > 1048576) return;
                 using var stream = new MemoryStream(Convert.FromBase64String(image[prefix.Length..]));
                 MainLayout.Background = new ImageBrush(Decode(stream)) { Stretch = Stretch.Fill };
+#if FULL_DESKTOP
+                _desktopDock?.RefreshBarWallpaper();
+#endif
                 return;
             }
             if (json.Length > 4096 || !m.TryGetProperty("id", out var sequence)
@@ -419,7 +439,7 @@ public partial class MainWindow
                 _ready.TrySetResult(true);
                 StartupProbe.Mark("painted");
                 StartupProbe.Click(view, Session, this);
-                _ = Dispatcher.InvokeAsync(LoadNavigationIcons, DispatcherPriority.ApplicationIdle);
+                _ = Dispatcher.InvokeAsync(_systemControls.RefreshLauncher, DispatcherPriority.ApplicationIdle);
                 if (_settingsPending) { _settingsPending = false; PostHome(new { type = "settings" }); }
                 return;
             }
@@ -439,12 +459,12 @@ public partial class MainWindow
                     break;
                 case "free.reset": Session.ResetFree(); break;
                 case "pomo.start" when !p.IsRunning: p.Start(); return;
-                case "pomo.pause" when p.IsRunning && !p.HardLocked: p.Pause(); return;
-                case "pomo.reset" when !p.HardLocked: p.Reset(); return;
+                case "pomo.pause" when p.IsRunning && !p.ForcedLocked: p.Pause(); return;
+                case "pomo.reset" when !p.ForcedLocked: p.Reset(); return;
                 case "pomo.mode" when !p.IsRunning && m.GetProperty("minutes").GetInt32() is >= 1 and <= 180:
                     p.SetMode(m.GetProperty("minutes").GetInt32()); return;
-                case "pomo.hard" when !p.HardLocked && m.GetProperty("enabled").GetBoolean() != p.HardWanted:
-                    p.ToggleHardFocus(); return;
+                case "pomo.forced" when !p.ForcedLocked && m.GetProperty("enabled").GetBoolean() != p.ForcedWanted:
+                    p.ToggleForcedFocus(); return;
                 case "goal":
                     var goal = m.GetProperty("goal").GetString();
                     if (goal == null || goal.Length > 42 || goal.Contains('\n') || goal.Contains('\r')) return;
@@ -465,10 +485,17 @@ public partial class MainWindow
                     break;
                 case "remove": _appearance.Remove(); break;
                 case "photoFailed": _appearance.PhotoFailed(m.GetProperty("photoUrl").GetString() ?? ""); break;
+#if FULL_DESKTOP
+                case "removeSoftware":
+                    RemoveSoftware(m.GetProperty("entryId").GetString()!);
+                    PostHome(new { type = "softwareChanged", settings = SettingsInfo() });
+                    break;
+#else
                 case "manageSoftware":
                     await Dispatcher.Yield();
                     if (view == _homeView && _activeTab == "home" && IsEnabled) ManageSoftware();
                     break;
+#endif
                 case "studyFolder":
 #if FULL_DESKTOP
                     PostHome(new { type = "closeSettings" });

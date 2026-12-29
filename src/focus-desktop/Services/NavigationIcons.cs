@@ -29,6 +29,17 @@ internal sealed class NavigationIcons
         _ = LoadAsync(app);
     }
 
+    internal Stream? OpenPng()
+    {
+        if (_source == null) return null;
+        var stream = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(_source));
+        encoder.Save(stream);
+        stream.Position = 0;
+        return stream;
+    }
+
     public void Attach(Button button, Border badge)
     {
         _button = button;

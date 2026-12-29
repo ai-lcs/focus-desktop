@@ -396,7 +396,7 @@ aside .rule {
 #railTime {
   font-size: 14px;
   font-weight: 550;
-  margin: 1px 0 9px;
+  margin: 1px 0 0;
   letter-spacing: 0.3px;
 }
 main {
@@ -1196,17 +1196,17 @@ dialog .choices {
 #taskLine button:hover {
   color: var(--accent);
 }
-/* 用同一行显示预计结束时间和硬性专注限制 */
+/* 用同一行显示预计结束时间和强制专注限制 */
 #warning {
   height: 19px;
   line-height: 19px;
   color: var(--dim);
   margin: 10px -8px 0;
 }
-#pomo:has(#hard[aria-checked='true']) #warning {
+#pomo:has(#forced[aria-checked='true']) #warning {
   color: var(--alert);
 }
-#hard {
+#forced {
   padding: 5px 7px;
   margin-right: -7px;
 }
@@ -1566,6 +1566,117 @@ dialog .choices {
   padding: 16px 0 8px;
   background: linear-gradient(transparent, #04091d94);
 }
+html:has(.settings-only), .integrated.settings-only {
+  overflow: hidden;
+}
+.integrated.settings-only > :not(#prefs) {
+  visibility: hidden;
+}
+.integrated.settings-only #prefs {
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #13334b, #081a2d);
+}
+#fullSettings, #removeApps {
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dim);
+}
+#fullSettings summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+#fullSettings summary:hover, #backPrefs:hover {
+  color: var(--accent);
+}
+#settingsPath {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  user-select: text;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: #03152666;
+  border-radius: 8px;
+}
+#prefs:has(#removeApps:not([hidden])) :is(.group, .pref-actions) {
+  display: none;
+}
+#backPrefs {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-left: -6px;
+}
+#appCount, .app-badge {
+  display: grid;
+  place-items: center;
+  background: var(--active);
+  color: var(--accent);
+  border-radius: 8px;
+  font-size: 12px;
+}
+#appCount {
+  border-radius: 12px;
+  padding: 0 7px;
+}
+#removalList {
+  max-height: 301px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #8ababf50 transparent;
+  margin-top: 14px;
+  color: var(--ink);
+  border-block: 1px solid var(--line);
+}
+.app-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 5px 10px 0;
+  height: 50px;
+}
+.app-row + .app-row {
+  border-top: 1px solid #bddcfa12;
+}
+.app-badge, .app-badge img {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.app-badge:has(img) {
+  background: transparent;
+}
+.app-name {
+  flex: 1;
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.app-row button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  color: var(--dim);
+}
+.app-row .remove {
+  order: 1;
+  background: #e8faff0b;
+  border: 1px solid var(--line);
+}
+.app-row .remove:hover, .confirming .remove {
+  background: #f28b821c;
+  color: #ffb9ae;
+  border-color: #f28b8259;
+}
+.app-row:not(.confirming) .cancel {
+  display: none;
+}
 #prefs .photoInfo {
   gap: 4px;
   margin-top: 11px;
@@ -1591,6 +1702,12 @@ dialog .choices {
 }
 
 /* The native preview reserves the two bars outside the content HWND. */
+html:has(.integrated[data-loading]) {
+  background: #081c2d;
+}
+.integrated[data-loading] {
+  visibility: hidden;
+}
 body.native {
   --h: 0px;
   --rail: 88px;

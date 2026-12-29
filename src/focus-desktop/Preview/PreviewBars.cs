@@ -34,6 +34,8 @@ internal sealed class PreviewBars
     private readonly TextBlock _brand;
     private readonly TextBlock _exitLabel;
 #if FULL_DESKTOP
+    internal Action<bool, int, int>? Reorder;
+    internal Action? OutsideSettings;
     private readonly Button _exit;
     internal bool ExitReady => _exit.IsVisible && _exit.IsEnabled && _exit.IsHitTestVisible
         && _exit.ActualWidth > 0 && _exit.ActualHeight > 0;
@@ -53,6 +55,8 @@ internal sealed class PreviewBars
     public Button AddButton => _add;
     private readonly Dictionary<string, NavigationIcons> _appIcons = new();
     private readonly Dictionary<string, NavigationIcons> _siteIcons = new();
+
+    internal System.IO.Stream? OpenAppIcon(string id) => _appIcons.GetValueOrDefault(id)?.OpenPng();
 
     public void SetAppIcons(IReadOnlyList<ExternalAppEntry> entries)
     {
@@ -171,6 +175,10 @@ internal sealed class PreviewBars
         var rail = new DockPanel { Margin = new Thickness(8, 17, 9, 12) };
         Sidebar.Children.Add(rail);
         var prefs = RailButton(Icon("settings", 25), "设置", "settings");
+#if FULL_DESKTOP
+        Header.PreviewMouseDown += (_, _) => OutsideSettings?.Invoke();
+        Sidebar.PreviewMouseDown += (_, _) => { if (!prefs.IsMouseOver) OutsideSettings?.Invoke(); };
+#endif
         DockPanel.SetDock(prefs, Dock.Bottom);
         rail.Children.Add(prefs);
 #if INTEGRATION
@@ -178,15 +186,14 @@ internal sealed class PreviewBars
         DockPanel.SetDock(softwareNotice, Dock.Bottom);
         rail.Children.Add(softwareNotice);
 #endif
-        var apps = new StackPanel();
+        var pinned = new StackPanel();
+        DockPanel.SetDock(pinned, Dock.Top);
+        rail.Children.Add(pinned);
         _clock.FontWeight = FontWeights.SemiBold;
-        _clock.Margin = new Thickness(0, 2, 0, 20);
-        apps.Children.Add(_clock);
-        _apps[""] = RailButton(Glyph("home", 25), "桌面", "back");
-        apps.Children.Add(_apps[""]);
-        apps.Children.Add(new Border { Background = Line, Width = 35, Height = 1, Margin = new Thickness(0, 13, 0, 15) });
-        apps.Children.Add(_appList);
-        rail.Children.Add(new ScrollViewer { Content = apps, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+        _clock.Margin = new Thickness(0, 2, 0, 0);
+        pinned.Children.Add(_clock);
+        pinned.Children.Add(new Border { Background = Line, Width = 35, Height = 1, Margin = new Thickness(0, 13, 0, 15) });
+        rail.Children.Add(new ScrollViewer { Content = _appList, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
     }
 
     public void Update(JsonElement state)
@@ -197,13 +204,12 @@ internal sealed class PreviewBars
         _mini.Visibility = string.IsNullOrEmpty(_timer.Text) ? Visibility.Collapsed : Visibility.Visible;
 #endif
         var apps = state.GetProperty("apps");
-        if (_appState != apps.GetRawText())
+        var appsChanged = _appState != apps.GetRawText();
+        if (appsChanged)
         {
             _appState = apps.GetRawText();
             _appList.Children.Clear();
-            var home = _apps[""];
             _apps.Clear();
-            _apps[""] = home;
             foreach (var entry in apps.EnumerateArray())
             {
                 var id = entry.GetProperty("id").GetString()!;
@@ -216,14 +222,16 @@ internal sealed class PreviewBars
 #endif
                 app.Margin = new Thickness(0, 0, 0, 5);
                 _appList.Children.Add(_apps[id] = app);
+#if FULL_DESKTOP
+                EnableDrag(app, app, _appList);
+#endif
             }
-            _last = default;
         }
         var tabs = state.GetProperty("tabs");
         var active = state.GetProperty("active").GetString()!;
         var external = state.GetProperty("external").GetString()!;
         var next = (Tabs: tabs.GetRawText(), active, external);
-        if (_last == next) return;
+        if (!appsChanged && _last == next) return;
         var rebuildTabs = _last.Tabs != next.Tabs;
         _last = next;
         foreach (var (key, button) in _apps)
@@ -295,10 +303,101 @@ internal sealed class PreviewBars
             }
             _selectTab.Add(Select);
             Select(selectedTab);
+#if FULL_DESKTOP
+            if (web) EnableDrag(open, tab, _tabs);
+#endif
             if (web) _tabs.Children.Add(tab);
             else _fixed.Children.Add(tab);
         }
     }
+
+#if FULL_DESKTOP
+    private void EnableDrag(Button handle, FrameworkElement item, System.Windows.Controls.Panel strip)
+    {
+        bool web = strip == _tabs;
+        var scroll = strip.Parent as ScrollViewer;
+        double start = 0;
+        int from = -1, to = -1;
+        System.Windows.Threading.DispatcherTimer? edge = null;
+        double Position() => web ? Mouse.GetPosition(strip).X : Mouse.GetPosition(strip).Y;
+
+        void Preview()
+        {
+            var step = web ? strip.ActualWidth / _tabs.Columns : item.ActualHeight + item.Margin.Bottom;
+            if (step <= 0) return;
+            var offset = Math.Clamp(Position() - start, -from * step, (strip.Children.Count - 1 - from) * step);
+            var previous = to;
+            to = from + (int)Math.Round(offset / step);
+            for (int i = 0; i < strip.Children.Count; i++)
+            {
+                if (i != from && (i < Math.Min(previous, to) || i > Math.Max(previous, to) || previous == to)) continue;
+                var child = strip.Children[i];
+                if (child.RenderTransform is not TranslateTransform move)
+                    child.RenderTransform = move = new TranslateTransform();
+                var axis = web ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+                if (i == from) move.SetValue(axis, offset);
+                else
+                {
+                    var shift = i > from && i <= to ? -step : i < from && i >= to ? step : 0;
+                    move.BeginAnimation(axis, new System.Windows.Media.Animation.DoubleAnimation(
+                        shift, TimeSpan.FromMilliseconds(100)) { DecelerationRatio = 1 });
+                }
+            }
+        }
+
+        handle.PreviewMouseLeftButtonDown += (_, _) => start = Position();
+        handle.PreviewMouseMove += (_, e) =>
+        {
+            if (!handle.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed || strip.Children.Count < 2) return;
+            if (from < 0)
+            {
+                var threshold = web ? SystemParameters.MinimumHorizontalDragDistance : SystemParameters.MinimumVerticalDragDistance;
+                if (Math.Abs(Position() - start) < threshold) return;
+                to = from = strip.Children.IndexOf(item);
+                System.Windows.Controls.Panel.SetZIndex(item, 1);
+                item.Opacity = 0.85;
+                handle.Cursor = web ? Cursors.SizeWE : Cursors.SizeNS;
+                if (scroll != null && scroll.ScrollableHeight > 0)
+                {
+                    edge = new() { Interval = TimeSpan.FromMilliseconds(24) };
+                    edge.Tick += (_, _) =>
+                    {
+                        var y = Mouse.GetPosition(scroll).Y;
+                        var delta = y < 24 ? -12 : y > scroll.ActualHeight - 24 ? 12 : 0;
+                        if (delta != 0) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + delta);
+                        Preview();
+                    };
+                    edge.Start();
+                }
+            }
+            Preview();
+        };
+        handle.LostMouseCapture += (_, _) =>
+        {
+            if (from < 0) return;
+            edge?.Stop();
+            from = -1;
+            foreach (UIElement child in strip.Children) child.ClearValue(UIElement.RenderTransformProperty);
+            System.Windows.Controls.Panel.SetZIndex(item, 0);
+            item.Opacity = 1;
+            handle.Cursor = Cursors.Hand;
+        };
+        handle.PreviewKeyDown += (_, e) =>
+        {
+            if (from < 0 || e.Key != Key.Escape) return;
+            e.Handled = true;
+            handle.ReleaseMouseCapture();
+        };
+        handle.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (from < 0) return;
+            e.Handled = true; // Suppress Click even when dragged back to the original slot.
+            int source = from;
+            handle.ReleaseMouseCapture();
+            if (source != to) Reorder?.Invoke(web, source, to);
+        };
+    }
+#endif
 
     private void FitHeader()
     {

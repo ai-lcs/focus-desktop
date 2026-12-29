@@ -1,6 +1,6 @@
 (() => {
   const bridge = window.chrome?.webview;
-  if (!bridge) return;
+  if (!bridge || location.search === '?settings') return;
 
   const sky = document.getElementById('sky');
   const photo = document.getElementById('photo');
@@ -126,7 +126,7 @@
         render(version).catch((error) => {
           if (version === request) console.warn('Wallpaper preview failed', error);
         }),
-      140,
+      sent || !document.body.dataset.scene ? 140 : 0,
     );
   }
   const changes = new MutationObserver(schedule);

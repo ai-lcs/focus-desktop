@@ -2,7 +2,7 @@
 
 ## 2.1.2 番茄钟暂停回归
 
-`dotnet run --project tests/RuntimeFlow -- --pomodoro` 不启动主窗口、不访问 profile、不操作任务栏或硬件。用生产计时结束路径验证正式/预览模式下的短休息、长休息：Hard Focus 工作段拒绝暂停；结束后按钮恢复启用和透明度，休息及下一轮普通专注可通过按钮暂停、继续。测试临时调整内存中的起始时间以触发结束，不必等待真实倒计时。
+`dotnet run --project tests/RuntimeFlow -- --pomodoro` 不启动主窗口、不访问 profile、不操作任务栏或硬件。用生产计时结束路径验证正式/预览模式下的短休息、长休息：Forced Focus 工作段拒绝暂停；结束后按钮恢复启用和透明度，休息及下一轮普通专注可通过按钮暂停、继续。测试临时调整内存中的起始时间以触发结束，不必等待真实倒计时。
 
 ## 2.1.1 侧栏调节区
 
@@ -20,7 +20,7 @@
 
 新版 Dock 安装身份、默认安装目录和安装版数据路径已经独立于旧版；旧安装隔离脚本仍含历史 AppId 假设，禁止用于本轮宿主机验收。
 
-`RuntimeFlow` 在自己的构建目录创建 portable.flag、合成 profile 和可丢弃全屏软件窗口，运行两个本地 WebView、文件页/首页与外部窗口往返，检查草稿、Cookie、页面实例、计时/Hard Focus 及固定栏保留。默认不操作任务栏或注册 AppBar/键盘钩子。结果不能代替真实鼠标、第三方软件或安装验收。它会显示测试窗口，仅在独立测试环境运行：
+`RuntimeFlow` 在自己的构建目录创建 portable.flag、合成 profile 和可丢弃全屏软件窗口，运行两个本地 WebView、文件页/首页与外部窗口往返，检查草稿、Cookie、页面实例、计时/Forced Focus 及固定栏保留。默认不操作任务栏或注册 AppBar/键盘钩子。结果不能代替真实鼠标、第三方软件或安装验收。它会显示测试窗口，仅在独立测试环境运行：
 
 ```powershell
 dotnet run --project tests/RuntimeFlow

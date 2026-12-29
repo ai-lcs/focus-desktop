@@ -62,6 +62,13 @@ public sealed class WebTabService : IDisposable
 
 #if FULL_DESKTOP
     internal AppSettings? FrozenSettings { get; set; }
+
+    internal void MoveTab(TabInfo source, TabInfo target)
+    {
+        var index = _tabs.IndexOf(target);
+        _tabs.Remove(source);
+        _tabs.Insert(index, source);
+    }
 #endif
 
     public WebTabService()

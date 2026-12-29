@@ -254,6 +254,7 @@ internal sealed class DockWindow : Window
             _topBar.Content = _main.DetachDesktopHeader();
             _topBar.UpdateLayout();
             UpdateLayout();
+            RefreshBarWallpaper();
             WindowTransitions.SetVisible(_topBar, true);
             WindowTransitions.SetVisible(this, true);
             _main.CompleteDesktopNavigationTransfer();
@@ -310,6 +311,20 @@ internal sealed class DockWindow : Window
     }
 
 #if FULL_DESKTOP
+    internal void RefreshBarWallpaper()
+    {
+        if (_topBar == null || _main.MainLayout.Background is not System.Windows.Media.ImageBrush wallpaper) return;
+        // Retain the same slices of the desktop when the bars move to separate HWNDs.
+        var top = _topBar.Height / SystemParameters.PrimaryScreenHeight;
+        var left = Width / SystemParameters.PrimaryScreenWidth;
+        var header = wallpaper.Clone();
+        header.Viewbox = new Rect(0, 0, 1, top);
+        _topBar.Background = header;
+        var rail = wallpaper.Clone();
+        rail.Viewbox = new Rect(0, top, left, 1 - top);
+        Background = rail;
+    }
+
     private async void ApplyLayout(DesktopRect viewport)
     {
         _main.ApplyAppBarWorkArea(viewport);

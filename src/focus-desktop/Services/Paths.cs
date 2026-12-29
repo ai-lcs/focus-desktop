@@ -27,6 +27,7 @@ public static class Paths
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstalledDataDirectoryName);
 #endif
 
+    public static readonly string SettingsShortcut = Path.Combine(BaseDir, "Tools", "Configuration", "Focus Desk 设置.lnk");
     public static readonly string LogsDir = Path.Combine(DataDir, "logs");
     public static readonly string ConfigFile = Path.Combine(DataDir, "config.json");
     public static readonly string SessionStateFile = Path.Combine(DataDir, "session_state.json");

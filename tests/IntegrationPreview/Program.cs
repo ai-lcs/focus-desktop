@@ -445,26 +445,26 @@ class Probe
         await Home()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
         await Home()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
             """{"offline":true,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}""");
-        await Js("$('hard').click()");
-        await Check("hard preview 30", "$('remaining').textContent==='30:00'", () => pomo.HardWanted);
+        await Js("$('forced').click()");
+        await Check("forced preview 30", "$('remaining').textContent==='30:00'", () => pomo.ForcedWanted);
         await Js("$('start').click()");
-        await Check("preview hard controls", "$('reset').disabled && $('start').disabled && $('hard').disabled && [...$('modes').children].every(b=>b.disabled)", () => pomo.HardLocked && !pomo.BlocksExit && !focus.IsActive);
-        await Js("($('reset').click(), $('start').click(), $('hard').click())");
+        await Check("preview forced controls", "$('reset').disabled && $('start').disabled && $('forced').disabled && [...$('modes').children].every(b=>b.disabled)", () => pomo.ForcedLocked && !pomo.BlocksExit && !focus.IsActive);
+        await Js("($('reset').click(), $('start').click(), $('forced').click())");
         await Task.Delay(300);
-        Assert(pomo.HardLocked && pomo.IsRunning && !focus.IsActive, "disabled controls kept timer");
+        Assert(pomo.ForcedLocked && pomo.IsRunning && !focus.IsActive, "disabled controls kept timer");
         var stale = Home()!;
         await Rebuild();
-        Assert(pomo.HardLocked && pomo.IsRunning && stale.IsDisposed, "running session survived a failed home");
+        Assert(pomo.ForcedLocked && pomo.IsRunning && stale.IsDisposed, "running session survived a failed home");
         var ack = (long)Read("_ack")!;
         await Js($"chrome.webview.postMessage({{token:location.hash.slice(1),type:'pomo.reset',id:{ack + 1}}})");
         await Task.Delay(100);
-        Assert(pomo.HardLocked && pomo.IsRunning, "native session rejected reset");
+        Assert(pomo.ForcedLocked && pomo.IsRunning, "native session rejected reset");
         // Move only this test session past its deadline, without changing the system clock or playing a beep.
         ((IDisposable)Read("_pomoClock")!).Dispose();
         typeof(PomodoroService).GetField("_deadline", flags)!.SetValue(pomo, TimeSpan.Zero);
         session.Tick();
-        await Check("work expiry released hard controls", "$('phase').textContent==='小憩' && !$('reset').disabled && !$('hard').disabled",
-            () => !pomo.HardLocked && !pomo.HardWanted && pomo.CompletedCycles == 1 && pomo.CurrentPhase == PomodoroService.Phase.ShortBreak);
+        await Check("work expiry released forced controls", "$('phase').textContent==='小憩' && !$('reset').disabled && !$('forced').disabled",
+            () => !pomo.ForcedLocked && !pomo.ForcedWanted && pomo.CompletedCycles == 1 && pomo.CurrentPhase == PomodoroService.Phase.ShortBreak);
         Assert(config.SequenceEqual(File.ReadAllBytes(Paths.ConfigFile)), "config unchanged");
         // Inject duplicate notifications into the real recovery handler. Never terminate a system process.
         Tab("qa1");

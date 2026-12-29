@@ -1275,7 +1275,7 @@ public partial class MainWindow : Window
             Close();
             return;
         }
-        var dlg = new ExitWindow(_exitPhrase, false) { Owner = this };
+        var dlg = new ExitWindow(_exitPhrase, false) { Owner = DialogOwner };
 #else
         // 预览模式/开发模式：直接退出（给用户调整配置用，无摩擦）
         if (_options.Dev || _options.Preview)
@@ -1302,6 +1302,9 @@ public partial class MainWindow : Window
 #endif
             Application.Current.Shutdown();
         }
+#if FULL_DESKTOP
+        else _softwareWindows?.RestoreSelectedWindow();
+#endif
     }
 
     // ---------------- 键盘：空格计时 ----------------

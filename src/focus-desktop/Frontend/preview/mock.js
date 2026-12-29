@@ -77,7 +77,7 @@ let cfg = {
   mins: [25, 5, 15, 4],
 };
 let work = 25,
-  hard = false,
+  forced = false,
   phase = 0,
   round = 0,
   until = 0,
@@ -93,7 +93,7 @@ function notice(t) {
   $('notice').hidden = false;
   toastId = setTimeout(() => ($('notice').hidden = true), 2300);
 }
-const locked = () => hard && phase === 1;
+const locked = () => forced && phase === 1;
 const duration = () => 60000 * (phase < 2 ? work : cfg.mins[phase - 1]);
 function drawTimers() {
   const now = new Date(),
@@ -107,7 +107,7 @@ function drawTimers() {
   if (until && ms >= until) {
     if (phase === 1) {
       phase = ++round % cfg.mins[3] ? 2 : 3;
-      hard = false;
+      forced = false;
     } else phase = 1;
     until = ms + duration();
     controls();
@@ -118,7 +118,7 @@ function drawTimers() {
     phase > 1
       ? '随后专注 ' + work + ' 分钟'
       : '随后休息 ' + cfg.mins[(round + 1) % cfg.mins[3] ? 1 : 2] + ' 分钟';
-  $('warning').textContent = hard
+  $('warning').textContent = forced
     ? '专注段内无法暂停、重置或退出'
     : phase && !until
       ? '计时已暂停 · ' + next
@@ -135,18 +135,18 @@ function controls() {
   $('playFree').innerHTML = icon(since ? 'pause' : 'play') + f;
   $('playFree').title = f + '自由计时';
   $('phase').textContent =
-    phase && !until ? '已暂停' : hard ? '硬性专注' : ['准备专注', '专注中', '小憩', '长憩'][phase];
+    phase && !until ? '已暂停' : forced ? '强制专注' : ['准备专注', '专注中', '小憩', '长憩'][phase];
   $('cycles').innerHTML = Array.from(
     { length: Math.min(12, cfg.mins[3]) },
     (_, i) => '<i class="' + (i <= round % cfg.mins[3] ? 'lit' : '') + '"></i>',
   ).join('');
   $('cycles').title = '已完成 ' + round + ' 轮，每 ' + cfg.mins[3] + ' 轮长休息';
-  $('hard').setAttribute('aria-checked', hard);
+  $('forced').setAttribute('aria-checked', forced);
   $('playFree').dataset.state = since ? 'pause' : '';
   $('start').dataset.state = until && !locked() ? 'pause' : '';
 
   $('reset').hidden = !phase;
-  $('start').disabled = $('reset').disabled = $('hard').disabled = locked();
+  $('start').disabled = $('reset').disabled = $('forced').disabled = locked();
   $('start').innerHTML = locked()
     ? icon('lock') + '专注中'
     : until
@@ -189,10 +189,10 @@ $('start').onclick = () => {
 $('reset').onclick = () => {
   if (!locked()) reset();
 };
-$('hard').onclick = () => {
+$('forced').onclick = () => {
   if (locked()) return;
-  hard = !hard;
-  if (hard) work = 30;
+  forced = !forced;
+  if (forced) work = 30;
   reset();
 };
 $('playFree').onclick = () => {
@@ -254,7 +254,6 @@ function tabBar() {
     '<div class="web-tabs">' + web.map(tabButton).join('') + '</div>' +
     '<button class="ico" id="add" aria-disabled="' + full + '" title="' +
     (full ? '已打开 5 个网页，请先关闭一个' : '新建标签页') + '">' + icon('plus') + '</button>';
-  $('back').classList.toggle('current', !external);
   for (let b of $('apps').children) b.classList.toggle('current', external === b.dataset.app);
 }
 function activate(id, app = '') {
@@ -382,11 +381,10 @@ function desk() {
   tabs = cfg.sites.slice(0, maxWebTabs).map((key) => ({ key, id: 't' + ++counter, name: catalog[key] }));
   work = cfg.mins[0];
   folder = query = '';
-  hard = false;
+  forced = false;
   reset();
   activate('home');
 }
-$('back').onclick = () => activate(external ? active : 'home');
 document.addEventListener('click', (e) => {
   let b = e.target.closest('button');
   if (!e.composedPath().some((x) => x.matches?.('.pop,#volume,#sun,#add'))) popOff();
@@ -465,7 +463,7 @@ $('exit').onclick = () => {
   dialog(
     '确认离开专注环境',
     locked()
-      ? '<p>硬性专注进行中，本轮完成后即可退出。</p>'
+      ? '<p>强制专注进行中，本轮完成后即可退出。</p>'
       : '<p>请完整输入以下句子以退出（Esc 取消）</p><p class="phrase">' +
           safe(cfg.phrase) +
           '</p><input id="phrase" placeholder="输入退出短语" autocomplete="off">',
@@ -666,7 +664,7 @@ $('defaults').onclick = () => {
 
 $('first').onclick = () => {
   prefs.close();
-  if (locked()) return notice('本轮硬性专注结束后可演示首次设置');
+  if (locked()) return notice('本轮强制专注结束后可演示首次设置');
   const draft = structuredClone(cfg);
   let page = 0;
   function step() {

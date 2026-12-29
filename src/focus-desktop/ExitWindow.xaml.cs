@@ -51,7 +51,7 @@ public partial class ExitWindow : Window
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) =>
         {
-            if (Owner is MainWindow main && main.CurrentSession.Pomodoro is { BlocksExit: true } work
+            if ((Owner as MainWindow ?? Application.Current.MainWindow) is MainWindow main && main.CurrentSession.Pomodoro is { BlocksExit: true } work
                 && work.Remaining() == TimeSpan.Zero)
                 work.OnSecond();
             RefreshSession();
@@ -60,7 +60,7 @@ public partial class ExitWindow : Window
         Closed += (_, _) => timer.Stop();
 #endif
         UpdateExitState();
-        Closed += (_, _) => HardFocus.Changed -= UpdateExitState;
+        Closed += (_, _) => ForcedFocus.Changed -= UpdateExitState;
         WindowStartupLocation = WindowStartupLocation.Manual;
         // 构造时即用已知尺寸逻辑居中（SizeToContent+CenterScreen 在 DPI 200% 下曾把弹窗
         // 顶出屏幕外，确认按钮点不到——2026-08-30 事故；固定尺寸让计算可预期）
@@ -74,7 +74,7 @@ public partial class ExitWindow : Window
         catch { }
         Loaded += (_, _) =>
         {
-            HardFocus.Changed += UpdateExitState;
+            ForcedFocus.Changed += UpdateExitState;
             UpdateExitState();
             InputBox.Focus();
             ClampToPhysicalScreen();
@@ -84,25 +84,25 @@ public partial class ExitWindow : Window
 #if FULL_DESKTOP
     private void RefreshSession()
     {
-        if (Owner is not MainWindow main) return;
+        if ((Owner as MainWindow ?? Application.Current.MainWindow) is not MainWindow main) return;
         SessionStatus.Visibility = Visibility.Visible;
         var elapsed = main.FocusElapsed;
         var remaining = (int)Math.Ceiling(main.CurrentSession.Snapshot().Remaining.TotalSeconds);
-        SessionStatus.Text = HardFocus.BlocksExitInput(_previewMode)
-            ? $"硬性专注    /    剩余 {remaining / 60:00}:{remaining % 60:00}"
+        SessionStatus.Text = ForcedFocus.BlocksExitInput(_previewMode)
+            ? $"强制专注    /    剩余 {remaining / 60:00}:{remaining % 60:00}"
             : $"本次专注    /    {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
     }
 #endif
 
     private void UpdateExitState()
     {
-        var blocked = HardFocus.BlocksExitInput(_previewMode);
+        var blocked = ForcedFocus.BlocksExitInput(_previewMode);
 #if FULL_DESKTOP
         ConfirmButton.IsEnabled = !blocked;
         RefreshSession();
 #endif
         InputBox.IsEnabled = !blocked;
-        ErrorText.Text = blocked ? "硬性专注已开启：完成当前专注段后自动解除。" : "";
+        ErrorText.Text = blocked ? "强制专注已开启：完成当前专注段后自动解除。" : "";
         if (blocked)
             ErrorText.Foreground = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(0xF0, 0xB4, 0x29));
@@ -147,7 +147,7 @@ public partial class ExitWindow : Window
 
     private void TryConfirm()
     {
-        if (HardFocus.BlocksExitInput(_previewMode)) return;
+        if (ForcedFocus.BlocksExitInput(_previewMode)) return;
         if (InputBox.Text.Trim() == _expected)
         {
             DialogResult = true;

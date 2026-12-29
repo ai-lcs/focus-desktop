@@ -34,7 +34,7 @@
       tabs = tabs.filter((t) => t.id !== value);
       activate(active === value ? 'home' : active, external);
     } else if (action === 'settings') $('prefsButton').click();
-    else if (['add', 'back', 'volume', 'sun'].includes(action)) $(action).click();
+    else if (['add', 'volume', 'sun'].includes(action)) $(action).click();
     update();
   });
   update();

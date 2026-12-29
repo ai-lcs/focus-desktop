@@ -1,5 +1,6 @@
 #if INTEGRATION
 using System.Diagnostics;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -23,25 +24,40 @@ public partial class MainWindow
         Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
     };
 
-    private void LoadNavigationIcons()
-    {
-        if (_closed) return;
-        _systemControls.RefreshLauncher();
-        _bars.SetAppIcons(_softwareEntries);
-        foreach (var (id, site) in _siteTabs) _bars.LoadSiteIcon(id, site.Url);
-        DrawNavigation();
-    }
-
     private void TrackSiteIcon(WebTabService.TabInfo tab)
     {
         if (_siteTabs.TryGetValue(tab.Id, out var site) && tab.View != null)
             _bars.TrackSiteIcon(tab.Id, site.Url, tab.View);
     }
 
-    private void ManageSoftware()
-    {
 #if FULL_DESKTOP
-        PostHome(new { type = "error", message = "请退出后使用 --configure 重新选择软件。" });
+    private AppSettings LoadNavigationSettings()
+    {
+        var current = AppSettings.LoadOrDefault(out var status);
+        if (status != AppSettings.ConfigLoadStatus.Valid || current.ExternalApps == null ||
+            JsonSerializer.Serialize(current.ExternalApps.OrderBy(e => e.Order)) != JsonSerializer.Serialize(_softwareEntries))
+            throw new InvalidOperationException("软件名单已变化，请退出后检查完整设置。");
+
+        return current;
+    }
+
+    internal void RemoveSoftware(string id)
+    {
+        var entry = _softwareEntries.SingleOrDefault(e => e.Id == id)
+            ?? throw new InvalidOperationException("软件不在当前名单中。");
+        var current = LoadNavigationSettings();
+        // Only subtract from the frozen list. Never accept launch details from a web message.
+        var remaining = _softwareEntries.Where(e => e != entry).ToList();
+        current.ExternalApps = remaining;
+        current.Save();
+        _softwareEntries = remaining;
+        _focus.RefreshDockSettings(remaining);
+        var removedActive = _softwareWindows?.RemoveEntry(id) == true;
+        if (removedActive) _activeSoftware = "";
+        SetSoftwareNotice("");
+        _bars.SetAppIcons(remaining);
+        DrawNavigation();
+        if (removedActive) ReturnToFocusDesk();
     }
 
     internal void AttachDesktopSoftware(ExternalAppWindowService windows)
@@ -60,6 +76,8 @@ public partial class MainWindow
         if (!_closed) DrawNavigation();
     }
 #else
+    private void ManageSoftware()
+    {
         var settings = AppSettings.LoadOrDefault(out var status);
         if (status != AppSettings.ConfigLoadStatus.Valid || !settings.IsConfigured())
         {
@@ -113,7 +131,7 @@ public partial class MainWindow
 #if FULL_DESKTOP
         // The bars can take focus between mouse-down and the actual navigation action.
         if (current == "" && Application.Current.Windows.OfType<Window>()
-            .Any(window => window.IsActive && window is TopBarWindow or DockWindow)) return;
+            .Any(window => window.IsActive && (window is TopBarWindow or DockWindow || (_desktopDock != null && window.Owner == _desktopDock)))) return;
 #endif
         _activeSoftware = current;
         if (current != "") SetSoftwareNotice("");
@@ -226,7 +244,7 @@ public partial class MainWindow
 #if FULL_DESKTOP
             if (_closed || !_focus.IsActive) return;
             ReturnToFocusDesk();
-            SetSoftwareNotice($"无法打开 {entry.DisplayName}，请退出后使用 --configure 检查软件入口。");
+            SetSoftwareNotice($"无法打开 {entry.DisplayName}，请退出后通过「Focus Desk 设置」检查软件入口。");
 #else
             if (!_closed) SetSoftwareNotice($"无法打开 {entry.DisplayName}，请在设置中检查软件入口。");
 #endif

@@ -320,7 +320,7 @@ internal sealed partial class RuntimeApp : System.Windows.Application
                 Call(main, "ToggleTimer");
                 var session = ((PomodoroControl)Field(main, "PomoControl")!).Session;
                 var elapsedBefore = session.FreeElapsed;
-                HardFocus.Enable(true);
+                ForcedFocus.Enable(true);
                 lastTick = Stopwatch.GetTimestamp();
                 heartbeat.Start();
                 if (e.Args.Contains("--launch-ui"))
@@ -407,8 +407,8 @@ internal sealed partial class RuntimeApp : System.Windows.Application
                     }
                 }
                 heartbeat.Stop();
-                if (!session.FreeRunning || session.FreeElapsed <= elapsedBefore || !HardFocus.Active)
-                    throw new Exception("Timer or Hard Focus state changed during switching");
+                if (!session.FreeRunning || session.FreeElapsed <= elapsedBefore || !ForcedFocus.Active)
+                    throw new Exception("Timer or Forced Focus state changed during switching");
             }
             finally
             {
@@ -447,7 +447,7 @@ internal sealed partial class RuntimeApp : System.Windows.Application
                 if (await view.CoreWebView2.ExecuteScriptAsync("document.cookie.includes('flow=preserved')") != "true") throw new Exception("Cookie lost");
             }
             static double Percentile(List<double> values, double fraction) => values.Order().ElementAt((int)((values.Count - 1) * fraction));
-            var report = new { FormalMode = formal, SwitchCount = switches.Count, SwitchP95Ms = Percentile(switches, .95), SwitchMaxMs = switches.Max(), ExternalSwitchCount = externalSwitches.Count, ExternalSwitchP95Ms = Percentile(externalSwitches, .95), ExternalSwitchMaxMs = externalSwitches.Max(), HeartbeatP95Ms = Percentile(ticks, .95), HeartbeatMaxMs = ticks.Max(), WebViewsPreserved = true, PageDraftsCookiesPreserved = true, TimerAndHardFocusPreserved = true, PersistentBarsRetained = true, Mode = existingPath == null ? "Local pages and disposable full-screen fixture; switch handlers called directly" : "Local pages and explicitly selected existing application; switch handlers called directly" };
+            var report = new { FormalMode = formal, SwitchCount = switches.Count, SwitchP95Ms = Percentile(switches, .95), SwitchMaxMs = switches.Max(), ExternalSwitchCount = externalSwitches.Count, ExternalSwitchP95Ms = Percentile(externalSwitches, .95), ExternalSwitchMaxMs = externalSwitches.Max(), HeartbeatP95Ms = Percentile(ticks, .95), HeartbeatMaxMs = ticks.Max(), WebViewsPreserved = true, PageDraftsCookiesPreserved = true, TimerAndForcedFocusPreserved = true, PersistentBarsRetained = true, Mode = existingPath == null ? "Local pages and disposable full-screen fixture; switch handlers called directly" : "Local pages and explicitly selected existing application; switch handlers called directly" };
             Console.WriteLine(JsonSerializer.Serialize(report));
             if (report.SwitchP95Ms > 150 || report.HeartbeatP95Ms > 75 || report.SwitchMaxMs > 500 || report.HeartbeatMaxMs > 500 || report.ExternalSwitchMaxMs > 1000)
                 throw new Exception("Synthetic ready-state responsiveness exceeded threshold");
@@ -458,7 +458,7 @@ internal sealed partial class RuntimeApp : System.Windows.Application
         {
             heartbeat.Stop();
             if (formal && focus.HasRecoveryResponsibility) focus.Recover();
-            HardFocus.Release();
+            ForcedFocus.Release();
             if (externalFixture != null)
             {
                 if (ownsFixture)

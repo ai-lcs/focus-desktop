@@ -58,7 +58,8 @@ public partial class MainWindow
         _retryTab.Click += (_, _) =>
         {
             var tab = NavigationTabs.FirstOrDefault(t => t.Id == _activeTab);
-            if (tab?.ContentState is not (FirstLoad.Failed or FirstLoad.Slow) || tab.View == null) return;
+            if (tab?.ContentState is not (FirstLoad.Failed or FirstLoad.Slow)) return;
+            if (tab.View == null) { ActivateTab(tab.Id); return; }
             tab.FirstNavigation = null;
             tab.ContentState = FirstLoad.Loading;
             DisplayTab(tab);
@@ -76,14 +77,14 @@ public partial class MainWindow
         _bars = new PreviewBars((action, id) =>
         {
 #if FULL_DESKTOP
-            if (DesktopNavigationDetached && action is "back" or "tab" or "fileList" or "close" or "add" or "settings" or "exit")
+            if (DesktopNavigationDetached && (action is "tab" or "fileList" ||
+                action == "close" && id == _activeTab && _softwareWindows?.ExternalRequested != true))
             {
                 ReturnToFocusDesk();
             }
 #endif
             switch (action)
             {
-                case "back": ActivateTab("home"); break;
                 case "tab": ActivateTab(id == "files" ? _readingTab : id); break;
                 case "fileList": ActivateTab("files"); break;
                 case "close": CloseTabById(id); break;
@@ -93,9 +94,65 @@ public partial class MainWindow
                 case "exit": ExitButton_Click(this, new RoutedEventArgs()); break;
             }
         }, _systemControls.Host, power, _softwareNotice);
+#if FULL_DESKTOP
+        _bars.Reorder = ReorderNavigation;
+        _bars.OutsideSettings = () =>
+        {
+            if (_homeReady && _activeTab == "home") PostHome(new { type = "closeSettings" });
+        };
+#endif
         _bars.Sidebar.Width = 88;
         RefreshNavigation("");
     }
+
+#if FULL_DESKTOP
+    private void ReorderNavigation(bool web, int from, int to)
+    {
+        if (from == to) return;
+        try
+        {
+            var settings = LoadNavigationSettings();
+            if (web)
+            {
+                var tabs = NavigationTabs.Where(t => !IsFile(t)).ToList();
+                var source = tabs[from];
+                var target = tabs[to];
+                tabs.RemoveAt(from);
+                tabs.Insert(to, source);
+                // Duplicate tabs are session-only. Persist each configured site just once.
+                if (settings.Sites is { Count: > 0 } sites)
+                {
+                    var order = tabs.Select(t => _siteTabs[t.Id].TabKey).Distinct()
+                        .Index().ToDictionary(pair => pair.Item, pair => pair.Index, StringComparer.OrdinalIgnoreCase);
+                    int Rank(string id) => order.GetValueOrDefault(id, int.MaxValue);
+                    settings.Sites = sites.OrderBy(s => Rank(s.Id)).ToList();
+                    settings.Save();
+                    _sites = _sites.OrderBy(s => Rank(s.TabKey)).ToList();
+                }
+                _web!.MoveTab(source, target);
+            }
+            else
+            {
+                var apps = settings.ExternalApps!.OrderBy(e => e.Order).ToList();
+                var app = apps[from];
+                apps.RemoveAt(from);
+                apps.Insert(to, app);
+                for (int i = 0; i < apps.Count; i++) apps[i].Order = i;
+                settings.ExternalApps = apps;
+                settings.Save();
+                _softwareEntries = apps;
+                _focus.RefreshDockSettings(apps);
+                PostHome(new { type = "softwareChanged", settings = SettingsInfo() });
+            }
+            DrawNavigation();
+        }
+        catch (Exception ex)
+        {
+            CrashReporter.Write(ex, "navigation-order");
+            SetSoftwareNotice("未能保存排序，请检查配置。");
+        }
+    }
+#endif
 
     private void RegisterNavigationSites()
     {
@@ -184,7 +241,7 @@ public partial class MainWindow
         }
         _web!.RegisterTab(id, name, site.Url);
         _siteTabs.Add(id, site);
-        if (_homeReady) _bars.LoadSiteIcon(id, site.Url);
+        _bars.LoadSiteIcon(id, site.Url);
         return id;
     }
 
@@ -227,14 +284,29 @@ public partial class MainWindow
             var item = TidePopup.SiteButton(badge, site.Title, action, enabled);
             if (Uri.TryCreate(site.Url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
                 new NavigationIcons(uri.GetLeftPart(UriPartial.Authority)).Attach(item, badge);
-            item.Click += (_, _) => { menu.IsOpen = false; OpenSite(site, !full); };
+            item.Click += (_, _) =>
+            {
+                menu.IsOpen = false;
+                OpenSite(site, !full);
+#if FULL_DESKTOP
+                if (DesktopNavigationDetached) ReturnToFocusDesk();
+#endif
+            };
             items.Children.Add(item);
         }
         menu.Closed += (_, _) => { if (_siteMenu == menu) _siteMenu = null; };
         menu.Opened += (_, _) => items.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         panel.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape) { menu.IsOpen = false; _bars.AddButton.Focus(); }
+            if (e.Key == Key.Escape)
+            {
+                menu.IsOpen = false;
+#if FULL_DESKTOP
+                if (_softwareWindows?.HasSelectedWindow == true) _softwareWindows.RestoreSelectedWindow();
+                else
+#endif
+                _bars.AddButton.Focus();
+            }
             else if (e.Key is Key.Up or Key.Down)
                 (Keyboard.FocusedElement as UIElement)?.MoveFocus(new TraversalRequest(
                     e.Key == Key.Up ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
@@ -265,7 +337,8 @@ public partial class MainWindow
         // Prefer a loaded neighbour without opening unvisited sites.
         var next = _web.Tabs.Skip(index).Concat(_web.Tabs.Take(index).Reverse())
             .FirstOrDefault(t => IsFile(t) != site && t.View != null && t.ContentState == FirstLoad.Ready);
-        ActivateTab(next?.Id ?? (site ? "home" : "files"));
+        // Closing the page behind an external app must not cancel that app's activation.
+        SelectTab(next?.Id ?? (site ? "home" : "files"), keepSoftware: true);
     }
 
     private void Nav_Files_Click(object sender, RoutedEventArgs e) => ActivateTab(_readingTab);
@@ -308,7 +381,7 @@ public partial class MainWindow
         bool ready = tab.View != null && tab.ContentState == FirstLoad.Ready;
         WfHost.Visibility = ready ? Visibility.Visible : Visibility.Hidden;
         _opening.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-        bool failed = tab.View != null && tab.ContentState == FirstLoad.Failed;
+        bool failed = tab.ContentState == FirstLoad.Failed;
         bool slow = tab.View != null && tab.ContentState == FirstLoad.Slow;
         _retryTab.Visibility = failed || slow ? Visibility.Visible : Visibility.Collapsed;
         if (ready) return;
@@ -319,18 +392,30 @@ public partial class MainWindow
             : $"正在打开「{tab.Title}」…";
     }
 
-    private async void ActivateTab(string id)
+    private void ActivateTab(string id) => SelectTab(id, keepSoftware: false);
+
+    private async void SelectTab(string id, bool keepSoftware)
     {
         var tab = NavigationTabs.FirstOrDefault(t => t.Id == id);
         if (tab == null && id is not ("home" or "files")) return;
-        _softwareWindows?.CancelRequests();
-        SetSoftwareNotice("");
+        if (!keepSoftware)
+        {
+            _softwareWindows?.CancelRequests();
+            SetSoftwareNotice("");
+        }
         long request = ++_selection;
+#if FULL_DESKTOP
+        if (id != "home") _bars.OutsideSettings?.Invoke();
+#endif
         _activeTab = id;
         if (id == "files" || tab != null && IsFile(tab)) _readingTab = id;
         HomeView.Visibility = id == "home" ? Visibility.Visible : Visibility.Hidden;
         FilesView.Visibility = id == "files" ? Visibility.Visible : Visibility.Collapsed;
-        if (tab != null) DisplayTab(tab);
+        if (tab != null)
+        {
+            if (tab.View == null) tab.ContentState = FirstLoad.Loading;
+            DisplayTab(tab);
+        }
         WebHost.Visibility = tab != null ? Visibility.Visible : Visibility.Hidden;
         _web?.Activate(tab?.Id);
         DrawNavigation();
@@ -347,8 +432,8 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (request != _selection || !_web!.Tabs.Contains(tab)) return;
-            ActivateTab(IsFile(tab) ? "files" : "home");
-            ShowBlocked($"页面启动失败，请点击标签重试：{ex.Message}");
+            tab.ContentState = FirstLoad.Failed;
+            DisplayTab(tab);
             CrashReporter.Write(ex, "lazy-tab");
         }
     }
